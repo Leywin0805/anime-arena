@@ -3036,7 +3036,8 @@ const MATCH = (() => {
   function hold(f, key){                           // true = do not cast this skill right now
     const o = foe(f); if (!o || o.hp<=0 || f.hp<=0 || key==='r') return false;
     const dist = Math.hypot(o.x-f.x, o.y-f.y), sh = SHOT[f.id] || [], pj = PROJ[f.id] || [];
-    if (o.infT>0 && dist < INF_R + 90 && know(f,'inf','basic')) return true;                                              // Infinity: nothing gets through, nobody walks in
+    if (o.infT>0 && dist < INF_R + 90 && know(f,'inf','basic')) return true;
+    if (o.mgFluff>0.3 && know(f,'fluff','basic')) return true;                                                           // Megumi in the rabbit fluff: nothing lands, wait                                              // Infinity: nothing gets through, nobody walks in
     if (o.wpT>0 && (o.id==='tanjiro' || o.id==='denji') && pj.includes(key) && know(f,'wp','adv')) return true;            // Whirlpool / Chainsaw Spin eat shots
     if (o.id==='sasuke' && !(o.sdPass>0) && !(o.stun>0) && sh.includes(key) && key!==BAIT[f.id] && know(f,'sh','adv')) return true;   // Sharingan ready: bait it with the cheap shot first
     if (o.sdR && sh.includes(key) && know(f,'sus','basic')) return true;                                                  // Susanoo: untouchable, wait it out
@@ -3053,6 +3054,7 @@ const MATCH = (() => {
     if (typeof SD!=='undefined' && SD.hazards) hz.push(...SD.hazards(f));
     if (typeof NR!=='undefined' && NR.hazards) hz.push(...NR.hazards(f));
     if (typeof PW!=='undefined' && PW.hazards) hz.push(...PW.hazards(f));
+    if (typeof MG!=='undefined' && MG.hazards) hz.push(...MG.hazards(f));   // Nue warning circle, Mahoraga slam shadow
     f.hzOk = f.hzOk || new WeakMap();
     for (const h of hz){
       if (!f.hzOk.has(h.ref)) f.hzOk.set(h.ref, Math.random() < dodgeP(f, h.rating));                                       // one read per hazard, by tier
@@ -3122,6 +3124,10 @@ const MATCH = (() => {
     const fz = zones.find(z => z.kind==='flashfreeze' && z.src && z.src.team!==f.team && inCone(z, f.x, f.y, f.r));   // Flashfire: leave the cone sideways
     if (fz && know(f,'ff','adv')){ const sd = Math.sin(Math.atan2(f.y-fz.y, f.x-fz.x) - fz.a) >= 0 ? 1 : -1, a = fz.a + sd*Math.PI/2; if (!dash(f, a)) away(f, a); return true; }
     if (o.id==='todoroki' && o.chan && o.chan.key==='r' && dist < FF_R + 30 && know(f,'ff','adv')){ const a = ea + (f.strD||1)*Math.PI/2; if (!dash(f, a)) away(f, a); return true; }   // ... and sidestep it while it charges
+    const mh = o.id==='megumi' ? MG.bossOf(o) : null;                                                                      // Mahoraga walking: it can't be killed, keep out of its reach (melee curl back to Megumi)
+    if (mh && !mh.stunned && Math.hypot(f.x-mh.x, f.y-mh.y) < 175 && know(f,'maho','basic',3)){
+      const ax = f.x-mh.x, ay = f.y-mh.y, al = Math.hypot(ax, ay)||1, k = (STYLE[f.id]||{range:55}).range > 60 ? 0.25 : 0.8;
+      away(f, Math.atan2(ay/al + Math.sin(ea)*k, ax/al + Math.cos(ea)*k)); return true; }
     if (o.sdE && Math.hypot(f.x-o.sdE.x, f.y-o.sdE.y) < o.sdE.r + f.r && know(f,'am','basic')){ away(f, Math.atan2(f.y-o.sdE.y, f.x-o.sdE.x)); return true; }   // never stand in Amaterasu
     if ((o.djW || o.lvR || o.zHold>0 || (o.lunge && dist<280)) && know(f,'cc','adv')){   // they committed (Feral, Levi pull, Zenitsu charge, a dash): a stun beats it
       for (const [k, rng] of (STUN[f.id]||[])){ if (dist < rng && SKILLS[f.id][k] && skillUp(f,k) && castSkill(f,k,ea)){ f.thinkT = 0; break; } } }
@@ -3181,6 +3187,7 @@ function pokeDown(o){                              // has the enemy just used th
   if (o.id==='naruto') return (o.cd.q > 1 && o.cd.e > 1) || (!(o.nrW>0) && !(o.nrR>0) && o.cd.w > 8);   // clones just ran out on an 18s cooldown: punish
   if (o.id==='reze') return o.cd.q > 2 || o.cd.w > 4;                      // her stun ring is down: step in
   if (o.id==='sasuke') return o.cd.w > 3;
+  if (o.id==='megumi') return MG.low(o);                                    // meter spent or coil + fluff down: step in
   return true;
 }
 function meleePhase(f, o, dist, dt){              // Sukuna / Midoriya: dive and keep the pressure on
@@ -7035,7 +7042,7 @@ const MG = (() => {
         ev: {1: [[0.32, m => slash(m, 0)], [0.54, m => slash(m, 1)]]}, pool: true});
     } else if (id === 'nue'){
       const p = capPt(f, {x: px, y: py}, NUE_RANGE);
-      fxs.push({k: 'warn', x: p.x, y: p.y, R: NUE_R, t: 0, dur: NUE_WIND});
+      fxs.push({k: 'warn', f, x: p.x, y: p.y, R: NUE_R, t: 0, dur: NUE_WIND});
       summon(f, 'nue', p.x - ca * 30, p.y - sa * 30, dr, [['dive', 1], ['sink', 1]], {ev: {0: [[NUE_WIND, () => {
         fxs.push({k: 'bolt', x: p.x, y: p.y, R: NUE_R, t: 0, dur: 0.45, seed: T * 1000});
         for (const tg of foesNear(f)) if (Math.hypot(tg.x - p.x, tg.y - p.y) < NUE_R + (tg.r || 20)){ hit(tg, NUE_DMG, f, 0, 0); cc(tg, NUE_STUN); }
@@ -7356,29 +7363,81 @@ const MG = (() => {
     return [{t: 'self', r: MAHO_R, col: '#ffffff'}];
   }
   // ---------------- bot ----------------
-  function style(f, o){ return {range: 230, strafe: 90}; }
+  // ---------------- bot ----------------
+  // Playbook: Megumi is a ranged summoner. Keep range, poke with Tiger / Nue, slow first (Elephant) so Nue and Ox land,
+  // stop dives with the Serpent coil, hide in the fluff through a big burst, toad out when caught low, Deer when safe.
+  // Tiers: Easy = no reads, no combos, no leading. Normal = leads Nue, basic reads. Hard = combos off every stun / slow, keeps meter for defence.
+  const DIVE = {sukuna: 1, tanjiro: 1, denji: 1, power: 1, levi: 1, zenitsu: 1, bakugo: 1};
+  function style(f, o){
+    if (DIVE[o.id] || (o.id === 'midoriya' && o.mph === 'commit')) return {range: 270, strafe: 120};   // divers: stay out of reach
+    return {range: 240, strafe: 100};
+  }
   function bot(f, o, d, ea){
     init(f);
-    if (busy(f) || f.chan || f.lunge || f.stun > 0) return;
-    const go = (set, k, pt) => { if (!avail(f, SETS[set][k])) return false; if (pt) f.mgBotPt = pt; const ok = castSkill(f, set, ea) && castSkill(f, k, ea); f.mgBotPt = null; if (!ok) f.mgSet = null; return ok; };
-    const hpk = f.hp / f.max;
-    if (unlocked(f) && d < 420 && go('r', 'r')) return;
-    if (hpk < 0.3 && d < 90 && go('w', 'e')) return;                                   // about to die in melee: hide in the fluff
-    if (hpk < 0.35 && d < 170){ const a = Math.atan2(f.y - o.y, f.x - o.x); if (go('w', 'w', {x: f.x + Math.cos(a) * TOAD_RANGE, y: f.y + Math.sin(a) * TOAD_RANGE})) return; }   // toad away
-    if (hpk < 0.7 && d > 140 && !sums.some(m => m.f === f && m.deer) && go('w', 'r')) return;
-    if (d < SERP_R && !(o.stun > 0) && go('e', 'e')) return;
-    if (d < DOG_R + 20 && go('q', 'q')) return;
-    if (d < NUE_RANGE && !(o.stun > 0) && go('q', 'w')) return;
-    if (d < ELE_R && !(o.mgSlowT > 0) && go('e', 'r')) return;
-    if (d < OX_L - 40 && !losBlocked(f, o) && go('q', 'e')) return;
-    if (d < TIG_SPD * TIG_LIFE + 20 && !losBlocked(f, o) && go('q', 'r')) return;
+    if (busy(f) || f.chan || f.lunge || f.stun > 0 || f.silT > 0 || f.root > 0) return;
+    const tier = typeof botTier === 'function' ? botTier(f) : 'normal', hard = tier === 'hard', easy = tier === 'easy';
+    const knows = (id, tag) => easy ? (tag === 'basic' && Math.random() < 0.5) : (typeof MATCH !== 'undefined' ? MATCH.know(f, 'mg_' + id, tag) : true);
+    const go = (set, k, pt) => { const id = SETS[set][k]; if (!avail(f, id)) return false; if (pt) f.mgBotPt = pt; const ok = castSkill(f, set, ea) && castSkill(f, k, ea); f.mgBotPt = null; if (!ok) f.mgSet = null; return ok; };
+    const has = id => avail(f, id);
+    const lead = s => ({x: o.x + (o.vx || 0) * s, y: o.y + (o.vy || 0) * s});
+    const hpk = f.hp / f.max, dive = !!DIVE[o.id];
+    const stuck = (o.stun || 0) > 0.3 || (o.root || 0) > 0.3 || (o.knockT || 0) > 0.3;
+    const slowed = (o.slowT || 0) > 0.3 || (o.mgSlowT || 0) > 0.6 || (o.lslowT || 0) > 0.3;
+    const untouch = o.inv > 0.1 || o.sdR || o.infT > 0 || o.mgFluff > 0;
+    const los = !losBlocked(f, o);
+    const reserve = hard && dive ? 30 : 0;                                   // Hard keeps enough meter for the coil / fluff against divers
+    const spend = id => avail(f, id) && f.mgM - KIT[id].cost >= reserve;
+    // ---- defence ----
+    const burst = (o.djW && d < 140) || (o.lvR && o.lvR.go) || (o.zHold > 0 && d < 320) || (o.fly && o.fly.tx !== undefined && Math.hypot(f.x - o.fly.tx, f.y - o.fly.ty) < 150)
+      || (o.chan && o.chan.key === 'r' && d < 260) || ((o.id === 'gojo' || o.id === 'sukuna') && o.charge > 0 && d < 300);
+    if (!easy && burst && knows('burst', 'adv') && go('w', 'e')) return;                         // big burst coming: fluff (nothing touches him for 2s)
+    if (hpk < 0.25 && d < 100 && (easy ? Math.random() < 0.3 : true) && go('w', 'e')) return;     // about to die in melee
+    if (!easy && (o.lunge || o.djW || o.lvR) && d < SERP_R + 10 && knows('stop', 'basic') && go('e', 'e')) return;   // he committed: coil stops the dive
+    if (hpk < 0.4 && dive && d < 160 && !easy){                                                     // caught low by a diver: toad out toward open ground
+      const cx = W / 2 - f.x, cy = H / 2 - f.y, cl = Math.hypot(cx, cy) || 1, a = Math.atan2(Math.sin(ea + Math.PI) + cy / cl * 0.6, Math.cos(ea + Math.PI) + cx / cl * 0.6);
+      if (go('w', 'w', {x: f.x + Math.cos(a) * TOAD_RANGE, y: f.y + Math.sin(a) * TOAD_RANGE})) return; }
+    if (hpk < 0.7 && d > (dive ? 200 : 150) && !sums.some(m => m.f === f && m.deer) && spend('deer') && go('w', 'r')) return;   // safe moment: deer, then stay near it
+    if (untouch) return;                                                     // Infinity / Susanoo / flip: wait it out
+    // ---- ult ----
+    if (unlocked(f) && !mahoOut(f) && d < 450 && (easy || o.hp > 15 || stuck)) { if (go('r', 'r')) return; }
+    // ---- combos off a stun / slow (Normal + Hard) ----
+    if (!easy && stuck){
+      const st = Math.max(o.stun || 0, o.root || 0, o.knockT || 0);
+      if (st > 0.65 && d < NUE_RANGE && spend('nue') && go('q', 'w', {x: o.x, y: o.y})) return;   // still stuck when Nue lands: free stun chain
+      if (d < 330 && los && spend('tiger') && go('q', 'r')) return;
+      if (d < DOG_R + 30 && spend('dogs') && go('q', 'q')) return;
+      if (hard && d < OX_L - 60 && los && st > 0.6 && spend('ox') && go('q', 'e')) return;
+    }
+    if (!easy && slowed){
+      if (d < NUE_RANGE && spend('nue') && go('q', 'w', lead(0.6))) return;
+      if (d < OX_L - 60 && los && spend('ox') && go('q', 'e')) return;
+    }
+    // ---- neutral ----
+    const opts = [];
+    if (d < SERP_R - 10 && !(o.stun > 0)) opts.push(['e', 'e', null, 'serpent']);
+    if (d < ELE_R - 10 && !slowed) opts.push(['e', 'r', null, 'elephant']);
+    if (d < DOG_R + 20) opts.push(['q', 'q', null, 'dogs']);
+    if (d < 330 && los) opts.push(['q', 'r', null, 'tiger']);
+    if (d < NUE_RANGE && !(o.stun > 0) && (!hard || o.dashCd > 0.3 || Math.random() < 0.35)) opts.push(['q', 'w', easy ? {x: o.x, y: o.y} : lead(0.55), 'nue']);   // Hard waits for his dash to be down
+    if (d < OX_L - 60 && los && (easy || Math.random() < 0.4)) opts.push(['q', 'e', null, 'ox']);
+    if (easy) opts.sort(() => Math.random() - 0.5);
+    for (const [s1, s2, pt, id] of opts) if (spend(id) && go(s1, s2, pt)) return;
   }
+  // other bots: step out of Nue's warning circle and Mahoraga's slam shadow
+  const hazards = f => {
+    const out = [];
+    for (const x of fxs) if (x.k === 'warn' && x.f && x.f.team !== f.team) out.push({ref: x, x: x.x, y: x.y, r: x.R + f.r * 0.5 + 12, rating: 1});
+    for (const m of sums) if (m.boss && m.slam && !m.slam.hit && m.f.team !== f.team) out.push({ref: m.slam, x: m.slam.x, y: m.slam.y, r: MAHO_R + f.r * 0.5 + 12, rating: 2});
+    return out;
+  };
+  const bossOf = f => sums.find(m => m.f === f && m.boss && m.i === 1 && !m.done) || null;    // Mahoraga on the field (other bots keep away while it walks)
+  const low = o => { init(o); return o.mgM < 25 || ((o.mgCd.serpent || 0) > 2 && (o.mgCd.rabbit || 0) > 2) || busy(o); };   // safe to dive Megumi
   function reset(){
     sums.length = 0; cuts.length = 0; fxs.length = 0;
     for (const f of fighters){ f.mgM = undefined; f.mgSlowT = 0; f.mgCur = null; if (f.id === 'megumi') init(f); }
   }
   if (typeof MINION_SRC !== 'undefined') MINION_SRC.push(() => sums.filter(m => (m.boss || m.deer) && !m.done));
-  return {update, pose, depth, ground, top, screen, hud, icon, slots, aim, bot, style, reset, key, ready, busy, target, proxies, live, hurtProxy, avail, SETS, KIT};
+  return {update, pose, depth, ground, top, screen, hud, icon, slots, aim, bot, style, reset, hazards, bossOf, low, key, ready, busy, target, proxies, live, hurtProxy, avail, SETS, KIT};
 })();
 
 function draw(){
