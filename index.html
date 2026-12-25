@@ -2242,9 +2242,9 @@ const SKILLS = {
   },
   megumi: {
     // Passive Shadow Meter: 100, +10/s. Q/W/E/R open a set, the second key summons the animal (MG.key). Cooldowns, meter and Mahoraga unlock live in MG
-    q:{name:'Damage Set', hud:'Q', cd:0, est:6, chan:0, cast(f,a){}},
-    w:{name:'Move Set', hud:'W', cd:0, est:0, chan:0, cast(f,a){}},
-    e:{name:'Utility Set', hud:'E', cd:0, est:3, chan:0, cast(f,a){}},
+    q:{name:'Damage', hud:'Q', cd:0, est:6, chan:0, cast(f,a){}},
+    w:{name:'Mobility', hud:'W', cd:0, est:0, chan:0, cast(f,a){}},
+    e:{name:'Utility', hud:'E', cd:0, est:3, chan:0, cast(f,a){}},
     r:{name:'Mahoraga', hud:'R', cd:0, est:8, chan:0, cast(f,a){}}
   },
   levi: {
@@ -3124,10 +3124,6 @@ const MATCH = (() => {
     const fz = zones.find(z => z.kind==='flashfreeze' && z.src && z.src.team!==f.team && inCone(z, f.x, f.y, f.r));   // Flashfire: leave the cone sideways
     if (fz && know(f,'ff','adv')){ const sd = Math.sin(Math.atan2(f.y-fz.y, f.x-fz.x) - fz.a) >= 0 ? 1 : -1, a = fz.a + sd*Math.PI/2; if (!dash(f, a)) away(f, a); return true; }
     if (o.id==='todoroki' && o.chan && o.chan.key==='r' && dist < FF_R + 30 && know(f,'ff','adv')){ const a = ea + (f.strD||1)*Math.PI/2; if (!dash(f, a)) away(f, a); return true; }   // ... and sidestep it while it charges
-    const mh = o.id==='megumi' ? MG.bossOf(o) : null;                                                                      // Mahoraga walking: it can't be killed, keep out of its reach (melee curl back to Megumi)
-    if (mh && !mh.stunned && Math.hypot(f.x-mh.x, f.y-mh.y) < 175 && know(f,'maho','basic',3)){
-      const ax = f.x-mh.x, ay = f.y-mh.y, al = Math.hypot(ax, ay)||1, k = (STYLE[f.id]||{range:55}).range > 60 ? 0.25 : 0.8;
-      away(f, Math.atan2(ay/al + Math.sin(ea)*k, ax/al + Math.cos(ea)*k)); return true; }
     if (o.sdE && Math.hypot(f.x-o.sdE.x, f.y-o.sdE.y) < o.sdE.r + f.r && know(f,'am','basic')){ away(f, Math.atan2(f.y-o.sdE.y, f.x-o.sdE.x)); return true; }   // never stand in Amaterasu
     if ((o.djW || o.lvR || o.zHold>0 || (o.lunge && dist<280)) && know(f,'cc','adv')){   // they committed (Feral, Levi pull, Zenitsu charge, a dash): a stun beats it
       for (const [k, rng] of (STUN[f.id]||[])){ if (dist < rng && SKILLS[f.id][k] && skillUp(f,k) && castSkill(f,k,ea)){ f.thinkT = 0; break; } } }
@@ -4772,7 +4768,7 @@ const ST3 = (() => {
     const chill = f.iceT > 0 || f.frost;
     if (f.phosT > 0) one('phosphor');
     if (f.ofaT > 0 || inSmoke(f) || f.wpT > 0 || f.hino) one('speed');
-    if (chill) one('chill'); else if (f.slowT > 0 || (f.lslowT || 0) > 0) one('slow', f.slowT > 0 ? 1 : 0.7);
+    if (chill) one('chill'); else if (f.slowT > 0 || (f.lslowT || 0) > 0 || (f.mgSlowT || 0) > 0) one('slow', f.slowT > 0 || f.mgSlowT > 0 ? 1 : 0.7);   // Megumi's elephant slow shows too
     if (f.tetherT > 0 && !(o && o.tether)) one('tether');
     if (f.vulnT > 0) one('vuln');
     if (f.burnT > 0 && !f.shock) one(f.burnPh ? 'burn_phos' : 'burn', Math.min(1, f.burnT / 0.3));
@@ -6943,23 +6939,24 @@ const LV = (() => {
 // Summons that stay (Round Deer, Mahoraga) can be targeted: autos and aimed skills pick them like Jin-Woo's shadows.
 const MG = (() => {
   const has = typeof document !== 'undefined' && !!document.createElement;
-  const METER = 100, REGEN = 12, PRIME_T = 2.5, UNLOCK = 2;
+  const METER = 100, REGEN = 12, PRIME_T = 2.5, UNLOCK = 1;   // Mahoraga: every shikigami used once
   const SETS = {q: {q: 'dogs', w: 'nue', e: 'ox', r: 'tiger'}, w: {w: 'toad', e: 'rabbit', r: 'deer'}, e: {e: 'serpent', r: 'elephant'}, r: {r: 'mahoraga'}};
   const KIT = {dogs: {cost: 20, cd: 4, name: 'DIVINE DOGS', sh: 'DOGS'}, nue: {cost: 35, cd: 10, name: 'NUE', sh: 'NUE'}, ox: {cost: 30, cd: 8, name: 'PIERCING OX', sh: 'OX'}, tiger: {cost: 35, cd: 9, name: 'TIGER FUNERAL', sh: 'TIGER'},
-    toad: {cost: 20, cd: 8, name: 'TOAD', sh: 'TOAD'}, rabbit: {cost: 25, cd: 14, name: 'RABBIT ESCAPE', sh: 'RABBIT'}, deer: {cost: 30, cd: 16, name: 'ROUND DEER', sh: 'DEER'},
-    serpent: {cost: 30, cd: 9, name: 'GREAT SERPENT', sh: 'SERPENT'}, elephant: {cost: 25, cd: 10, name: 'MAX ELEPHANT', sh: 'ELEPHANT'}, mahoraga: {cost: 0, cd: 0, name: 'MAHORAGA', sh: 'MAHORAGA'}};
+    toad: {cost: 15, cd: 6, name: 'TOAD', sh: 'TOAD'}, rabbit: {cost: 20, cd: 11, name: 'RABBIT ESCAPE', sh: 'RABBIT'}, deer: {cost: 25, cd: 14, name: 'ROUND DEER', sh: 'DEER'},
+    serpent: {cost: 25, cd: 9, name: 'GREAT SERPENT', sh: 'SERPENT'}, elephant: {cost: 20, cd: 8, name: 'MAX ELEPHANT', sh: 'ELEPHANT'}, mahoraga: {cost: 0, cd: 0, name: 'MAHORAGA', sh: 'MAHORAGA'}};
   const NINE = ['dogs', 'nue', 'ox', 'tiger', 'toad', 'rabbit', 'deer', 'serpent', 'elephant'];
-  const SETNAME = {q: 'DAMAGE', w: 'MOVE', e: 'UTILITY', r: 'ULT'};
+  const SETNAME = {q: 'DAMAGE', w: 'MOBILITY', e: 'UTILITY', r: 'ULT'};
   const D = Math.PI / 180;
-  const DOG_R = 110, DOG_HALF = 50 * D, DOG_DMG = 3;
+  const DOG_R = 150, DOG_HALF = 50 * D, DOG_DMG = 3;
   const NUE_RANGE = 380, NUE_R = 95, NUE_WIND = 0.5, NUE_DMG = 7, NUE_STUN = 1;
-  const OX_L = 420, OX_SPD = 450, OX_HIT = 30, OX_DMG = 8, OX_KB = 520;   // charge speed (px/s); the gallop plays faster to match
-  const TIG_SPD = 650, TIG_LIFE = 0.5, TIG_R = 18, TIG_DMG = 5, TIG_KB = 320, TIG_STUN = 0.2;
-  const TOAD_RANGE = 280, PULL_T = 0.35;
+  const OX_L = 420, OX_SPD = 700, OX_HIT = 30, OX_DMG = 8, OX_KB = 520;   // charge speed (px/s); the gallop plays faster to match
+  const TIG_SPD = 700, TIG_LIFE = 0.65, TIG_R = 18, TIG_DMG = 5, TIG_KB = 320, TIG_STUN = 0.2;
+  const TOAD_RANGE = 380, PULL_T = 0.35;
   const FLUFF_T = 2;
-  const DEER_HP = 15, DEER_LIFE = 6, DEER_HEAL = 2, DEER_R = 150;
-  const SERP_R = 130, SERP_HALF = 45 * D, SERP_DMG = 2, SERP_STUN = 2;
-  const ELE_R = 220, ELE_HALF = 35 * D, ELE_DMG = 3, ELE_SLOW = 4;
+  const DEER_HP = 20, DEER_LIFE = 7, DEER_HEAL = 3, DEER_R = 180;
+  const SERP_R = 160, SERP_HALF = 45 * D, SERP_DMG = 4, SERP_STUN = 2;
+  const ELE_R = 260, ELE_HALF = 40 * D, ELE_DMG = 5, ELE_SLOW = 4;
+  const MD_RANGE = 185, MD_R = 95, MD_CORE = 45, MD_DMG = 9, MD_SLOW = 2.5, MD_DELAY = 0.6, MD_DUR = 1.0;   // same numbers as Toad Drop
   const MAHO_LIFE = 15, MAHO_SPD = 100, MAHO_CD = 4, MAHO_WIND = 0.7, MAHO_R = 100, MAHO_OFF = 50, MAHO_DMG = 8, MAHO_STUN = 0.6;
   const ST_KEYS = ['stun', 'root', 'slowT', 'vulnT', 'tetherT', 'wpT', 'infT', 'drT', 'silT', 'iceT', 'burnT', 'knockT', 'lslowT', 'empT', 'kx', 'ky', 'cocoon', 'zapPara', 'zapZ', 'knockMax', 'burnPh', 'shock'];
   const DIRS = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
@@ -7011,7 +7008,6 @@ const MG = (() => {
     if (S && S.t > 0 && SETS[S.k][k]) return avail(f, SETS[S.k][k]);
     return true;
   }
-  const SIGNT = {q: 0.2, w: 0.2, e: 0.2, r: 0.5};
   function cast(f, id, set, ang){
     const K = KIT[id];
     if (id === 'mahoraga'){ if (!unlocked(f)){ say(f, 0.8, 'MAHORAGA ' + unlockN(f) + '/' + NINE.length * UNLOCK); return false; } if (mahoOut(f)) return false; }
@@ -7022,8 +7018,7 @@ const MG = (() => {
     const p = cur(f);
     f.aim = ang; f.aaW = null;
     play3(f, set + '_sign', ang);
-    f.mgPend = {t: SIGNT[set], id, a: ang, px: p.x, py: p.y};
-    f.root = Math.max(f.root, SIGNT[set]);
+    fire(f, id, ang, p.x, p.y);                                            // fires on release: the summon rises and acts at once
     f.last = set; f.castN = (f.castN || 0) + 1; f.commitT = Math.max(f.commitT || 0, 0.3);
     say(f, 1.0, K.name);
     return true;
@@ -7031,15 +7026,15 @@ const MG = (() => {
   // ---------------- summons ----------------
   function summon(f, sid, x, y, dir, seq, o){ const m = Object.assign({f, sid, x, y, dir, seq, i: 0, t: 0, done: false, fired: {}, flash: 0}, o || {}); sums.push(m); return m; }
   const animOf = m => { const S = typeof MGS !== 'undefined' && MGS[m.sid]; return S ? S.A[m.seq[m.i][0]] : null; };
-  const stepDur = m => { const A = animOf(m), st = m.seq[m.i]; return A ? A.n / A.fps * st[1] : 0.5; };
+  const stepDur = m => { const A = animOf(m), st = m.seq[m.i]; return A ? A.n / A.fps * st[1] / (st[2] || 1) : 0.5; };   // [anim, loops, playback speed]
   function fire(f, id, a, px, py){
     const ca = Math.cos(a), sa = Math.sin(a), dr = dirA(a);
     if (id === 'dogs'){
       const x = f.x + ca * 30, y = f.y + sa * 30;
       const slash = (m, k) => { const sx = m.x + ca * 30, sy = m.y + sa * 30; fxs.push({k: 'slash', x: sx, y: sy, a: a + (k ? 0.35 : -0.2), t: 0, dur: 0.22});
         for (const tg of foesNear(f)) if (inCone(tg, m.x, m.y, a, DOG_R, DOG_HALF)) hit(tg, DOG_DMG, f, ca * 160, sa * 160); };
-      summon(f, 'divine_dog', x, y, dr, [['rise', 1], ['attack', 1], ['sink', 1]], {shift: {1: [ca * 20, sa * 20]}, move: {i: 1, dx: ca * 30, dy: sa * 30},
-        ev: {1: [[0.32, m => slash(m, 0)], [0.54, m => slash(m, 1)]]}, pool: true});
+      summon(f, 'divine_dog', x, y, dr, [['rise', 1, 2.5], ['attack', 1, 1.2], ['sink', 1]], {shift: {1: [ca * 20, sa * 20]}, move: {i: 1, dx: ca * 50, dy: sa * 50},
+        ev: {1: [[0.22, m => slash(m, 0)], [0.42, m => slash(m, 1)]]}, pool: true});
     } else if (id === 'nue'){
       const p = capPt(f, {x: px, y: py}, NUE_RANGE);
       fxs.push({k: 'warn', f, x: p.x, y: p.y, R: NUE_R, t: 0, dur: NUE_WIND});
@@ -7049,16 +7044,16 @@ const MG = (() => {
       }]]}});
     } else if (id === 'ox'){
       const got = new Set();
-      summon(f, 'ox', f.x, f.y, dr, [['rise', 1], ['charge', 99], ['sink', 1]], {hold: OX_L / OX_SPD, animMul: OX_SPD / 315, move: {i: 1, dx: ca * OX_L, dy: sa * OX_L}, pool: true, tick: m => {
+      summon(f, 'ox', f.x, f.y, dr, [['rise', 1, 2.5], ['charge', 99, OX_SPD / 315], ['sink', 1]], {hold: OX_L / OX_SPD, move: {i: 1, dx: ca * OX_L, dy: sa * OX_L}, pool: true, tick: m => {
         if (m.i !== 1) return;
         for (const tg of foesNear(f)) if (!got.has(tg) && Math.hypot(tg.x - m.x, tg.y - m.y) < OX_HIT + (tg.r || 20)){ got.add(tg); hit(tg, OX_DMG, f, ca * OX_KB, sa * OX_KB); fxs.push({k: 'impact', x: tg.x, y: tg.y, t: 0, dur: 0.35}); }
       }});
     } else if (id === 'tiger'){
-      summon(f, 'tiger', f.x + ca * 20, f.y + sa * 20, dr, [['rise', 1], ['pounce', 1], ['sink', 1]], {shift: {1: [ca * 28, sa * 28]}, pool: true,
-        ev: {1: [[0.28, m => cuts.push({f, x: m.x + ca * 40, y: m.y + sa * 40, a, t: 0})]]}});
+      summon(f, 'tiger', f.x + ca * 20, f.y + sa * 20, dr, [['rise', 1, 2.5], ['pounce', 1, 1.3], ['sink', 1]], {shift: {1: [ca * 28, sa * 28]}, pool: true,
+        ev: {1: [[0.18, m => cuts.push({f, x: m.x + ca * 40, y: m.y + sa * 40, a, t: 0})]]}});
     } else if (id === 'toad'){
       const p = capPt(f, {x: px, y: py}, TOAD_RANGE), back = Math.atan2(f.y - p.y, f.x - p.x);
-      summon(f, 'toad', p.x, p.y, dirA(back), [['rise', 1], ['tongue', 1], ['sink', 1]], {pool: true, ev: {1: [[0.15, m => {
+      summon(f, 'toad', p.x, p.y, dirA(back), [['rise', 1, 2.5], ['tongue', 1], ['sink', 1]], {pool: true, ev: {1: [[0.1, m => {
         if (f.hp <= 0 || f.stun > 0) return;
         const d = Math.hypot(m.x - f.x, m.y - f.y) || 1, ex = m.x + (f.x - m.x) / d * 26, ey = m.y + (f.y - m.y) / d * 26;
         f.mgPull = {sx: f.x, sy: f.y, ex, ey, t: 0, dur: PULL_T, toad: m}; f.aaW = null; f.dashT = 0; if (f === player) moveTarget = null;
@@ -7067,7 +7062,7 @@ const MG = (() => {
       f.mgFluff = FLUFF_T; f.aaW = null; if (f === player) moveTarget = null;
       summon(f, 'cocoon', f.x, f.y + 2, 'S', [['form', 1], ['hold', 99], ['burst', 1]], {follow: true, hold: FLUFF_T - 6 / 14 - 0.05});
     } else if (id === 'deer'){
-      summon(f, 'round_deer', clampX(f.x - ca * 50), clampY(f.y - sa * 50), dr, [['rise', 1], ['idle', 99], ['sink', 1]], {hold: DEER_LIFE, hp: DEER_HP, max: DEER_HP, deer: true, heal: 0, r: 18, pool: true, st: {}});
+      summon(f, 'round_deer', clampX(f.x - ca * 50), clampY(f.y - sa * 50), dr, [['rise', 1, 2], ['idle', 99], ['sink', 1]], {hold: DEER_LIFE, hp: DEER_HP, max: DEER_HP, deer: true, heal: 0, r: 18, pool: true, st: {}});
     } else if (id === 'serpent'){
       let tg = null, bd = 1e9;
       for (const o of foesNear(f)){ const d = Math.hypot(o.x - f.x, o.y - f.y); if (inCone(o, f.x, f.y, a, SERP_R, SERP_HALF) && d < bd){ bd = d; tg = o; } }
@@ -7075,14 +7070,22 @@ const MG = (() => {
         summon(f, 'serpent', tg.x, tg.y + 1, dirA(Math.atan2(tg.y - f.y, tg.x - f.x)), [['wrap', 1], ['squeeze', 99], ['sink', 1]], {hold: SERP_STUN - 8 / 14 - 0.1, onTg: tg}); }
       else { fxs.push({k: 'cone', x: f.x, y: f.y, a, R: SERP_R, half: SERP_HALF, t: 0, dur: 0.3}); summon(f, 'serpent', f.x + ca * 20, f.y + sa * 20, dr, [['strike', 1]]); }
     } else if (id === 'elephant'){
-      summon(f, 'elephant', clampX(f.x - ca * 60), clampY(f.y - sa * 60), dr, [['rise', 1], ['spray', 1], ['sink', 1]], {pool: true, ev: {1: [[0.2, () => {
+      summon(f, 'elephant', clampX(f.x - ca * 60), clampY(f.y - sa * 60), dr, [['rise', 1, 2.5], ['spray', 1], ['sink', 1]], {pool: true, ev: {1: [[0.1, () => {
         fxs.push({k: 'water', x: f.x, y: f.y, a, R: ELE_R, half: ELE_HALF, t: 0, dur: 0.6});
         for (const tg of foesNear(f)) if (inCone(tg, f.x, f.y, a, ELE_R, ELE_HALF)){ hit(tg, ELE_DMG, f, 0, 0); if (tg.inv <= 0){ tg.mgSlowT = ELE_SLOW; say(tg, 0.8, 'SLOWED 50%'); } }
       }]]}});
     } else if (id === 'mahoraga'){
-      summon(f, 'mahoraga', clampX(f.x - ca * 80), clampY(f.y - sa * 80), dr, [['rise', 1], ['walk', 99], ['sink', 1]], {boss: true, life: MAHO_LIFE, slamCd: 1.5, slam: null, r: 26, pool: true, st: {}, hold: 1e9});
+      const p = capPt(f, {x: px, y: py}, MD_RANGE);
+      summon(f, 'mahoraga', p.x, p.y, dr, [['walk', 1], ['walk', 99], ['sink', 1]], {boss: true, drop: true, life: MAHO_LIFE, slamCd: 1.5, slam: null, r: 26, st: {}, hold: 1e9, ev: {0: [[MD_DELAY, m => mahoLand(m)]]}});
       say(f, 1.2, 'MAHORAGA');
     }
+  }
+  function mahoLand(m){
+    const f = m.f; m.pool = true;                                          // pool only for the sink at the end
+    smashCrack(m.x, m.y, 55); damageArea(m.x, m.y, MD_R, 8); fxs.push({k: 'quake', x: m.x, y: m.y, R: MD_R, t: 0, dur: 0.6});
+    for (const tg of foesNear(f)){ const d = Math.hypot(tg.x - m.x, tg.y - m.y), r = tg.r || 20; if (d >= MD_R + r) continue;
+      hit(tg, MD_DMG, f, 0, 0);
+      if (d < MD_CORE + r * 0.5){ cc(tg, 1); say(tg, 0.7, 'CRUSHED'); } else if (!(tg.inv > 0)) tg.slowT = Math.max(tg.slowT || 0, MD_SLOW); }
   }
   // ---------------- targeting proxies (Round Deer, Mahoraga) ----------------
   const targetable = m => !m.done && m.i === 1 && (m.boss || (m.deer && m.hp > 0));
@@ -7151,7 +7154,7 @@ const MG = (() => {
     for (const m of sums){
       if (m.done) continue;
       m.t += dt; if (m.flash > 0) m.flash -= dt;
-      const f = m.f, step = m.seq[m.i], dur = (m.hold && step[1] >= 99 && !m.boss) ? m.hold : stepDur(m);
+      const f = m.f, step = m.seq[m.i], dur = (m.drop && m.i === 0) ? MD_DUR : (m.hold && step[1] >= 99 && !m.boss) ? m.hold : stepDur(m);
       if (m.move && m.move.i === m.i){ const u = Math.min(1, dt / Math.max(0.01, dur)), x0 = m.x, y0 = m.y; m.x = clampX(m.x + m.move.dx * u); m.y = clampY(m.y + m.move.dy * u); if (obstAt(m.x, m.y, 4)){ m.x = x0; m.y = y0; } }
       if (m.tick) m.tick(m);
       if (m.ev && m.ev[m.i]) for (const ev of m.ev[m.i]){ const k = m.i + ':' + ev[0]; if (!m.fired[k] && m.t >= Math.min(ev[0], dur)){ m.fired[k] = true; if (f.hp > 0 || m.boss) ev[1](m); } }
@@ -7220,8 +7223,9 @@ const MG = (() => {
   function frameOf(m){
     const A = animOf(m); if (!A) return null;
     if (m.boss && m.i === 1 && m.slam){ const S = MGS.mahoraga.A.slam, t = m.slam.t; return {A: S, fr: Math.min(S.n - 1, t < MAHO_WIND ? Math.floor(t / MAHO_WIND * 9) : 9 + Math.floor((t - MAHO_WIND) * S.fps))}; }
+    if (m.drop && m.i === 0){ if (m.t < MD_DELAY) return {A, fr: 0}; const S = MGS.mahoraga.A.slam; return {A: S, fr: Math.min(S.n - 1, 9 + Math.floor((m.t - MD_DELAY) * S.fps))}; }
     if (m.boss && m.i === 1){ return {A, fr: (m.mv && !m.stunned) ? Math.floor(m.t * A.fps) % A.n : 0}; }
-    const st = m.seq[m.i]; let fr = Math.floor(m.t * A.fps * (m.animMul || 1));
+    const st = m.seq[m.i]; let fr = Math.floor(m.t * A.fps * (st[2] || 1));
     fr = st[1] > 1 ? fr % A.n : Math.min(A.n - 1, fr);
     return {A, fr};
   }
@@ -7230,7 +7234,10 @@ const MG = (() => {
     const S = typeof MGS !== 'undefined' && MGS[m.sid]; if (!S) return;
     const q = frameOf(m); if (!q || !q.A.img || !q.A.img.complete) return;
     const row = Math.max(0, DIRS.indexOf(m.dir)), sx = q.fr * S.fw, sy = row * S.fh;
+    const falling = m.drop && m.i === 0 && m.t < MD_DELAY;
+    if (falling && m.t < 0.3) return;
     at(m.x, m.y, () => {
+      if (falling){ const k = (m.t - 0.3) / (MD_DELAY - 0.3); ctx.translate(0, -(1 - k * k) * 260); }   // accelerates down
       if (m.flash > 0 && fctx){ fcv.width = S.fw; fcv.height = S.fh; fctx.drawImage(q.A.img, sx, sy, S.fw, S.fh, 0, 0, S.fw, S.fh); fctx.globalCompositeOperation = 'source-atop'; fctx.fillStyle = 'rgba(255,24,36,.75)'; fctx.fillRect(0, 0, S.fw, S.fh); fctx.globalCompositeOperation = 'source-over'; ctx.drawImage(fcv, -S.fw / 2, -S.gy); }
       else ctx.drawImage(q.A.img, sx, sy, S.fw, S.fh, -S.fw / 2, -S.gy, S.fw, S.fh);
       if (m.deer && m.i === 1){ const k = Math.max(0, m.hp / m.max), bw = 30; ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(-bw / 2 - 1, -62, bw + 2, 6); ctx.fillStyle = '#e8f0ff'; ctx.fillRect(-bw / 2, -61, bw * k, 4); }
@@ -7238,50 +7245,144 @@ const MG = (() => {
         if (m.stunned){ ctx.fillStyle = '#ffd93d'; ctx.font = 'bold 9px monospace'; ctx.textAlign = 'center'; ctx.fillText('STUNNED', 0, -118); } }
     });
   }
-  function drawCut(c){
-    const u = c.t / TIG_LIFE, al = 1 - u * 0.6;
-    at(c.x, c.y, () => { ctx.save(); ctx.translate(0, -22); ctx.scale(1, TILT); ctx.rotate(c.a);
-      for (let j = 0; j < 2; j++){ ctx.strokeStyle = j ? INK(0.85 * al) : 'rgba(255,255,255,' + al + ')'; ctx.lineWidth = j ? 3 : 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(-26 + j * 4, 0, 30, -0.9, 0.9); ctx.stroke(); }
-      ctx.restore(); });
+  // ---------------- pixel effects ----------------
+  // Everything is painted in PX-sized blocks with a fixed 5-step shadow ramp, hard bands + 4x4 dither. Stateless: a function of the effect's age.
+  const PX = 2, BAY = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const PAL = [null, [4, 5, 12], [22, 28, 66], [62, 90, 190], [150, 200, 255], [244, 250, 255], [40, 120, 200], [96, 182, 240]];   // ink, navy, blue, pale, white, water dark, water
+  const pcv = has ? document.createElement('canvas') : null, pctx = pcv && pcv.getContext('2d');
+  const bay = (i, j) => (BAY[(j & 3) * 4 + (i & 3)] + 0.5) / 16;
+  const hsh = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const seedOf = o => o.seed !== undefined ? o.seed : Math.round(o.x) * 7 + Math.round(o.y) * 13;
+  const wob = (a, s, amp) => 1 + amp * (Math.sin(a * 5 + s) * 0.6 + Math.sin(a * 11 - s * 1.7) * 0.4);
+  // a buffer in effect pixels covering [x0,x1] x [y0,y1] (screen px, origin = the effect)
+  function buf(x0, y0, x1, y1){
+    const ox = Math.floor(x0 / PX), oy = Math.floor(y0 / PX), w = Math.max(1, Math.ceil(x1 / PX) - ox), h = Math.max(1, Math.ceil(y1 / PX) - oy), d = new Uint8Array(w * h);
+    const set = (x, y, c) => { const i = Math.floor(x / PX) - ox, j = Math.floor(y / PX) - oy; if (i >= 0 && j >= 0 && i < w && j < h) d[j * w + i] = c; };
+    const dot = (x, y, c, s) => { for (let a = 0; a < (s || 1); a++) for (let b = 0; b < (s || 1); b++) set(x + a * PX, y + b * PX, c); };
+    const line = (ax, ay, bx, by, c, s) => { const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / PX)); for (let i = 0; i <= n; i++) dot(ax + (bx - ax) * i / n, ay + (by - ay) * i / n, c, s); };
+    const field = fn => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++){ const c = fn((i + ox + 0.5) * PX, (j + oy + 0.5) * PX, bay(i, j)); if (c) d[j * w + i] = c; } };
+    const show = () => { pcv.width = w; pcv.height = h; const im = pctx.createImageData(w, h); for (let k = 0; k < d.length; k++){ const p = PAL[d[k]]; if (!p) continue; im.data[k * 4] = p[0]; im.data[k * 4 + 1] = p[1]; im.data[k * 4 + 2] = p[2]; im.data[k * 4 + 3] = 255; }
+      pctx.putImageData(im, 0, 0); ctx.drawImage(pcv, ox * PX, oy * PX, w * PX, h * PX); };
+    return {set, dot, line, field, show};
   }
-  function drawGroundFx(x){
-    const u = Math.min(1, x.t / x.dur), al = 1 - u;
-    at(x.x, x.y, () => {
-      const R = (x.R || 0) * CAM_Z;
-      if (x.k === 'warn'){ ctx.fillStyle = INK(0.3 + 0.35 * u); ctx.beginPath(); ctx.ellipse(0, 0, R, R * TILT, 0, 0, 7); ctx.fill(); ctx.strokeStyle = GL(0.5 + 0.5 * u); ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 0, R * u, R * u * TILT, 0, 0, 7); ctx.stroke(); }
-      else if (x.k === 'quake'){ const r = R * (0.6 + 0.6 * u); ctx.fillStyle = INK(0.6 * al); ctx.beginPath(); ctx.ellipse(0, 0, R, R * TILT, 0, 0, 7); ctx.fill(); ctx.strokeStyle = GL(al); ctx.lineWidth = 4; ctx.beginPath(); ctx.ellipse(0, 0, r, r * TILT, 0, 0, 7); ctx.stroke();
-        for (let i = 0; i < 7; i++){ const a = i / 7 * 6.283 + 0.4; ctx.strokeStyle = GL(al); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * R * 0.95, Math.sin(a) * R * 0.95 * TILT); ctx.stroke(); } }
-      else if (x.k === 'cone' || x.k === 'water'){ ctx.save(); ctx.scale(1, TILT); ctx.fillStyle = x.k === 'water' ? 'rgba(120,200,255,' + 0.4 * al + ')' : INK(0.45 * al); ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R * (x.k === 'water' ? Math.min(1, u * 3) : 1), x.a - x.half, x.a + x.half); ctx.closePath(); ctx.fill();
-        if (x.k === 'water'){ ctx.strokeStyle = 'rgba(220,245,255,' + 0.7 * al + ')'; ctx.lineWidth = 2; for (let i = -2; i <= 2; i++){ const a = x.a + i * x.half / 2.5, r = R * Math.min(1, u * 3); ctx.beginPath(); ctx.moveTo(Math.cos(a) * r * 0.3, Math.sin(a) * r * 0.3); ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); ctx.stroke(); } }
-        ctx.restore(); }
+  // particles thrown outward along the ground, lifted and pulled back down by gravity
+  function debris(b, s, n, age, R, lift, grav, cols){
+    for (let i = 0; i < n; i++){
+      const a = hsh(s + i) * 6.283, v = R * (0.6 + hsh(s + i + 50) * 0.9), vz = lift * (0.5 + hsh(s + i + 90));
+      const z = vz * age - 0.5 * grav * age * age; if (z < 0) continue;
+      b.dot(Math.cos(a) * v * age * 2, Math.sin(a) * v * age * 2 * TILT - z, cols[i % cols.length], hsh(s + i + 7) > 0.65 ? 2 : 1);
+    }
+  }
+  // a tapered crescent: sweeps open from one end, the tail thins and dithers away
+  function crescent(b, cx, cy, rot, r, wide, half, head, tail){
+    b.field((x, y, t) => {
+      const dx = x - cx, dy = (y - cy) / TILT, d = Math.hypot(dx, dy); let a = Math.atan2(dy, dx) - rot; a = Math.atan2(Math.sin(a), Math.cos(a));
+      const p = (a + half) / (2 * half); if (p < tail || p > head) return 0;
+      const q = (p - tail) / Math.max(0.01, head - tail), w = wide * Math.sin(Math.PI * Math.min(1, p * 0.9 + 0.05)) * (0.25 + 0.75 * q), e = (r - d) / Math.max(1, w);
+      if (e < -0.25 || e > 1) return 0;
+      if (q < 0.35 && t > q / 0.35) return 0;
+      return e < 0 ? 1 : e < 0.35 + 0.1 * t ? 5 : e < 0.6 + 0.12 * t ? 4 : e < 0.82 ? 3 : 1;
     });
   }
-  function drawSlamWarn(m){                                                // the black shadow under Mahoraga's slam, growing for 0.7s
-    const S = m.slam; if (!S || S.hit) return; const u = Math.min(1, S.t / MAHO_WIND), R = MAHO_R * CAM_Z;
-    at(S.x, S.y, () => { ctx.fillStyle = 'rgba(0,0,0,' + (0.35 + 0.45 * u) + ')'; const r = R * (0.3 + 0.7 * u); ctx.beginPath(); ctx.ellipse(0, 0, r, r * TILT, 0, 0, 7); ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 0, R, R * TILT, 0, 0, 7); ctx.stroke(); });
+  function drawCut(c){
+    const u = c.t / TIG_LIFE, ca = Math.cos(c.a), sa = Math.sin(c.a) * TILT, rot = Math.atan2(Math.sin(c.a), Math.cos(c.a));
+    at(c.x, c.y, () => { const b = buf(-130, -130, 130, 90), s = Math.round(c.a * 100);
+      for (let k = 2; k >= 0; k--){ const back = k * 17; if (c.t * TIG_SPD < back) continue;
+        crescent(b, -ca * (back + 26), -22 - sa * (back + 26), rot, 52 - k * 5, k ? 11 - k * 3 : 25 * (1 - u * 0.4), 1.15, 1, k ? 0.2 + k * 0.12 : 0); }
+      for (let i = 0; i < 12; i++){ const q = (c.t * 3.5 + hsh(s + i)) % 1, side = (hsh(s + i + 9) - 0.5) * 56, back = q * 80;
+        if (back < c.t * TIG_SPD) b.dot(-ca * back - Math.sin(c.a) * side, -22 - sa * back + ca * side * TILT, q < 0.3 ? 5 : q < 0.6 ? 3 : 1, q < 0.4 ? 2 : 1); }
+      b.show(); });
   }
-  function drawPool(m){                                                    // ink pool the summon rises out of / sinks into
+  function drawGroundFx(x){
+    const u = Math.min(1, x.t / x.dur), R = (x.R || 0) * CAM_Z, s = seedOf(x);
+    at(x.x, x.y, () => {
+      if (x.k === 'warn'){                                              // a shadow spreading where Nue will hit, ring closing in = time left
+        const b = buf(-R - 8, -R * TILT - 8, R + 8, R * TILT + 8), grow = Math.min(1, u * 2.5);
+        b.field((px, py, t) => { const a = Math.atan2(py / TILT, px), d = Math.hypot(px, py / TILT);
+          if (Math.abs(d - R) < 2.5) return ((a / 6.283 * 24 + x.t * 5) % 1 + 1) % 1 < 0.6 ? 4 : 2;
+          if (Math.abs(d - R * (1 - u * 0.92)) < 2) return u > 0.7 ? 5 : 3;
+          const e = d / (R * grow * wob(a, x.t * 9 + s, 0.05)); return e > 1 ? 0 : e < 0.55 ? (t < 0.35 + 0.4 * u ? 1 : 0) : (t < 0.2 + 0.35 * u ? 2 : 0); });
+        b.show();
+      } else if (x.k === 'quake'){
+        const ease = 1 - Math.pow(1 - u, 3), front = R * (0.45 + 0.75 * ease), b = buf(-R * 1.5, -R * 1.3, R * 1.5, R * 1.1);
+        b.field((px, py, t) => { const a = Math.atan2(py / TILT, px), d = Math.hypot(px, py / TILT), w = wob(a, s, 0.07);
+          if (x.t < 0.06) return d < R * w ? (d < R * 0.55 ? 5 : 4) : 0;                                   // impact frame
+          const e = (front * w - d) / (26 * (1 - u) + 4);
+          if (e >= 0 && e < 1) return t < u - 0.45 ? 0 : e < 0.25 ? 5 : e < 0.5 ? 4 : e < 0.75 ? 3 : 2;
+          return d < R * 0.7 * w && t < 0.75 * (1 - u) ? 1 : 0; });
+        for (let i = 0; i < 9; i++){ let a = i / 9 * 6.283 + hsh(s + i) * 0.5, r = R * 0.12, px = Math.cos(a) * r, py = Math.sin(a) * r * TILT;
+          for (let j = 0; j < 4; j++){ a += (hsh(s + i * 7 + j) - 0.5) * 0.9; r += R * 0.24 * Math.min(1, u * 5); const nx = Math.cos(a) * r, ny = Math.sin(a) * r * TILT;
+            if (u < 0.85 || j < 2){ b.line(px, py, nx, ny, 1, j < 2 ? 2 : 1); if (u < 0.4 && j < 2) b.line(px, py - PX, nx, ny - PX, 3); } px = nx; py = ny; } }
+        debris(b, s, 26, x.t, R * 0.8, 230, 900, [1, 1, 2, 4]);
+        b.show();
+      } else if (x.k === 'cone' || x.k === 'water'){
+        const water = x.k === 'water', front = R * Math.min(1, u * (water ? 2.6 : 3.5)), b = buf(-R - 30, -R - 30, R + 30, R + 30);
+        b.field((px, py, t) => { const dy = py / TILT, d = Math.hypot(px, dy); let a = Math.atan2(dy, px) - x.a; a = Math.atan2(Math.sin(a), Math.cos(a));
+          if (Math.abs(a) > x.half || d > front * wob(a * 3, x.t * 22, 0.05) || d < 14) return 0;
+          if (t < (water ? (u - 0.55) * 2.2 : (u - 0.3) * 1.5)) return 0;
+          const edge = front - d, band = Math.sin(d * 0.13 - x.t * 34 + Math.sin(a * 14) * 1.6);
+          if (water) return edge < 7 ? 5 : edge < 16 ? 4 : band > 0.72 ? 4 : band > 0.1 ? 7 : t < 0.6 ? 6 : 0;
+          return edge < 6 ? 3 : edge < 16 ? 2 : band > 0.4 && t < 0.7 ? 1 : 0; });
+        if (water) for (let i = 0; i < 46; i++){ const age = x.t - hsh(s + i) * 0.22; if (age < 0 || age > 0.36) continue;
+          const a = x.a + (hsh(s + i + 3) - 0.5) * 2 * x.half, d = R * (0.3 + 0.75 * hsh(s + i + 5)) * age / 0.36, z = 24 + 130 * age - 560 * age * age;
+          if (z > 0) b.dot(Math.cos(a) * d, Math.sin(a) * d * TILT - z, i % 3 ? 4 : 5, i % 4 ? 1 : 2); }
+        b.show();
+      }
+    });
+  }
+  function drawSlamWarn(m){                                             // the black shadow under Mahoraga's slam, growing for 0.7s
+    const S = m.slam; if (!S || S.hit) return; const u = Math.min(1, S.t / MAHO_WIND), R = MAHO_R * CAM_Z;
+    at(S.x, S.y, () => { const b = buf(-R - 8, -R * TILT - 8, R + 8, R * TILT + 8), r = R * (0.3 + 0.7 * u * u);
+      b.field((px, py, t) => { const a = Math.atan2(py / TILT, px), d = Math.hypot(px, py / TILT);
+        if (Math.abs(d - R) < 2) return ((a / 6.283 * 28 - S.t * 4) % 1 + 1) % 1 < 0.55 ? 1 : 0;
+        const e = d / (r * wob(a, S.t * 14, 0.08)); return e > 1 ? 0 : e < 0.75 ? (t < 0.5 + 0.45 * u ? 1 : 0) : e < 0.9 ? 1 : (u > 0.75 ? 3 : 2); });
+      b.show(); });
+  }
+  function drawPool(m){                                                 // ink boils open under the summon, flings drops, then drains
     if (!m.pool || (m.i !== 0 && m.i !== m.seq.length - 1)) return;
-    const A = animOf(m); if (!A) return; const u = Math.min(1, m.t / (A.n / A.fps)), k = m.i === 0 ? Math.sin(Math.min(1, u * 1.3) * Math.PI / 2) * (1 - Math.max(0, u - 0.8) * 2) : 1 - u;
-    const S = MGS[m.sid], r = Math.max(14, S.fw * 0.3) * Math.max(0, k);
-    at(m.x, m.y, () => { ctx.fillStyle = INK(0.75); ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.42, 0, 0, 7); ctx.fill(); });
+    const A = animOf(m); if (!A) return; const u = Math.min(1, m.t / stepDur(m)), rise = m.i === 0;
+    const k = rise ? Math.min(1, u * 3) * (1 - Math.max(0, u - 0.75) * 2.4) : Math.min(1, u * 5) * (1 - u);
+    const S = MGS[m.sid], R = Math.max(18, S.fw * 0.42) * Math.max(0, k), s = seedOf({x: S.fw, y: m.seq.length});
+    at(m.x, m.y, () => { const b = buf(-S.fw, -90, S.fw, S.fw * 0.5 + 10);
+      if (R > 3) b.field((px, py, t) => { const a = Math.atan2(py / 0.45, px), d = Math.hypot(px, py / 0.45), e = d / (R * wob(a, m.t * 11, 0.13));
+        if (e > 1.18) return 0; if (e > 1) return t < 0.4 ? 1 : 0; if (e > 0.84) return py < 0 ? 2 : 3; return Math.sin(d * 0.35 - m.t * (rise ? 18 : -18) + a * 2) > 0.86 ? 2 : 1; });
+      for (let i = 0; i < 16; i++){ const q = (u * 1.8 + hsh(s + i)) % 1, a = hsh(s + i + 4) * 6.283, z = Math.sin(q * Math.PI) * (14 + 40 * hsh(s + i + 8)) * (1 - u * 0.6), d = R * (0.5 + 0.7 * q);
+        if (R > 3) b.dot(Math.cos(a) * d, Math.sin(a) * d * 0.45 - z, z > 24 ? 3 : 1, q < 0.5 ? 2 : 1); }
+      b.show(); });
   }
   function drawTongue(f){
     const P = f.mgPull; if (!P || !P.toad) return; const m = P.toad;
-    at(f.x, f.y, () => { const dx = (m.x - f.x) * CAM_Z, dy = (m.y - f.y) * CAM_Z * TILT; ctx.strokeStyle = '#0a0c14'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, -30); ctx.lineTo(dx, dy - 16); ctx.stroke(); ctx.strokeStyle = 'rgba(220,235,255,.85)'; ctx.lineWidth = 1.5; ctx.stroke(); });
+    at(f.x, f.y, () => { const dx = (m.x - f.x) * CAM_Z, dy = (m.y - f.y) * CAM_Z * TILT, u = Math.min(1, P.t / P.dur), sag = 22 * (1 - u);
+      const b = buf(Math.min(0, dx) - 14, Math.min(0, dy) - 60, Math.max(0, dx) + 14, Math.max(0, dy) + 30), pt = q => [dx * q, -30 + (dy + 14) * q + Math.sin(q * Math.PI) * sag];
+      for (const [c, o, w] of [[1, -PX, 4], [2, 0, 2], [4, 0, 1]]) for (let i = 0; i < 24; i++){ const [ax, ay] = pt(i / 24), [bx, by] = pt((i + 1) / 24); b.line(ax + o, ay + o, bx + o, by + o, c, w); }
+      b.dot(dx - 3 * PX, dy - 16 - 3 * PX, 1, 6); b.dot(dx - 2 * PX, dy - 16 - 2 * PX, 3, 3);
+      b.show(); });
   }
   function drawTopFx(x){
-    const u = Math.min(1, x.t / x.dur), al = 1 - u;
-    if (x.k === 'slash'){ at(x.x, x.y, () => { ctx.save(); ctx.translate(0, -24); ctx.scale(1, TILT); ctx.rotate(x.a); ctx.strokeStyle = GL(al); ctx.lineWidth = 4 * al + 1; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(-8, 0, 26 + 12 * u, -0.9, 0.9); ctx.stroke(); ctx.strokeStyle = INK(0.7 * al); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(-12, 0, 24 + 12 * u, -0.8, 0.8); ctx.stroke(); ctx.restore(); }); }
-    else if (x.k === 'impact'){ at(x.x, x.y, () => { const r = 8 + 30 * u; ctx.strokeStyle = GL(al); ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(0, -20, r, r * 0.6, 0, 0, 7); ctx.stroke(); }); }
-    else if (x.k === 'bolt'){ at(x.x, x.y, () => { let s = x.seed; const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
-      for (let i = 0; i < 5; i++){ let px = (rnd() - 0.5) * x.R * CAM_Z, py = -150; ctx.strokeStyle = i ? GL(al) : 'rgba(255,255,255,' + al + ')'; ctx.lineWidth = i ? 2 : 3.5; ctx.beginPath(); ctx.moveTo(px, py); for (let j = 0; j < 5; j++){ px += (rnd() - 0.5) * 26; py += 30; ctx.lineTo(px, py); } ctx.stroke(); } }); }
+    const u = Math.min(1, x.t / x.dur), s = seedOf(x);
+    at(x.x, x.y, () => {
+      if (x.k === 'slash'){ const b = buf(-70, -80, 70, 30), head = Math.min(1, 0.25 + u * 2.6), tail = Math.max(0, u * 1.5 - 0.45), rot = Math.atan2(Math.sin(x.a), Math.cos(x.a));
+        crescent(b, -10 * Math.cos(rot), -24 - 10 * Math.sin(rot) * TILT, rot, 50 + 10 * u, 23, 1.25, head, tail);
+        for (let i = 0; i < 8; i++){ const a = rot + (hsh(s + i) - 0.5) * 2, d = 26 + 60 * u * (0.4 + hsh(s + i + 3)); if (u > 0.15) b.dot(Math.cos(a) * d, -24 + Math.sin(a) * d * TILT + 50 * u * u, u < 0.5 ? 5 : 3); }
+        b.show(); }
+      else if (x.k === 'impact'){ const b = buf(-70, -100, 70, 45), cy = -20;
+        if (x.t < 0.1) for (let i = 0; i < 8; i++){ const a = i / 8 * 6.283 + s, r = i % 2 ? 16 : 34; for (const o of [-1, 0, 1]) b.line(Math.cos(a + o * 0.5) * 5, cy + Math.sin(a + o * 0.5) * 5, Math.cos(a) * r, cy + Math.sin(a) * r, o ? 4 : 5); b.dot(-6, cy - 6, 5, 6); }
+        else { const r = 10 + 40 * (1 - (1 - u) * (1 - u)); b.field((px, py, t) => { const d = Math.hypot(px, (py - cy) / 0.65), e = (r - d) / (9 * (1 - u) + 2); return e >= 0 && e < 1 && t > u - 0.35 ? (e < 0.35 ? 5 : e < 0.7 ? 4 : 3) : 0; }); }
+        debris(b, s, 12, x.t, 55, 190, 800, [5, 4, 1, 1]);
+        b.show(); }
+      else if (x.k === 'bolt'){ const H0 = 190, R = x.R * CAM_Z, b = buf(-R - 10, -H0 - 10, R + 10, R * TILT + 10), flick = Math.floor(x.t * 30);
+        if (x.t < 0.2) b.field((px, py, t) => { const d = Math.hypot(px, py / TILT) / (R * (0.55 + x.t * 2)); return d < 1 && t > d * d ? (d < 0.4 ? 5 : 3) : 0; });
+        if (u < 0.75 && !(u > 0.4 && flick % 2)) for (let i = 0; i < 4; i++){ let s2 = s + i * 31 + flick * 17, px = (hsh(s2) - 0.5) * R * 1.3, py = -H0; const ex = (hsh(s2 + 1) - 0.5) * R * 0.9, ey = (hsh(s2 + 2) - 0.5) * R * 0.6;
+          const pts = [[px, py]]; for (let j = 1; j <= 7; j++) pts.push([px + (ex - px) * j / 7 + (j < 7 ? (hsh(s2 + 10 + j) - 0.5) * 38 : 0), py + (ey - py) * j / 7]);
+          for (const [c, o, w] of [[2, -PX, 4], [3, 0, 2], [5, 0, 1]]) for (let j = 0; j < 7; j++) b.line(pts[j][0] + o, pts[j][1], pts[j + 1][0] + o, pts[j + 1][1], c, i ? Math.max(1, w - 1) : w); }
+        debris(b, s, 22, x.t, R * 0.7, 210, 850, [5, 4, 3]);
+        b.show(); }
+    });
   }
   function ground(){
     if (!has) return;
     for (const x of fxs) if (x.k === 'warn' || x.k === 'quake' || x.k === 'cone' || x.k === 'water') drawGroundFx(x);
-    for (const m of sums){ drawPool(m); if (m.boss) drawSlamWarn(m); }
+    for (const m of sums){ drawPool(m); if (m.boss) drawSlamWarn(m); if (m.drop && m.i === 0 && m.t < MD_DELAY) drawSlamWarn({slam: {t: m.t / MD_DELAY * MAHO_WIND, x: m.x, y: m.y}}); }
   }
   function top(){}
   function depth(push){
@@ -7332,9 +7433,9 @@ const MG = (() => {
       const x = x0 + i * 80, cx = x + bw / 2, cy = y + bh / 2 - 3;
       let ready = true, lab = '', sub = '', cd = 0, mx = 1, id = null;
       if (S){ id = SETS[S.k][kk];
-        if (id){ ctx.fillStyle = '#10131f'; ctx.fillRect(x, y, bw, bh); glyph(ctx, id, cx, cy - 2, T2); lab = KIT[id].sh; sub = id === 'mahoraga' ? (unlocked(f) ? '' : unlockN(f) + '/18') : '-' + KIT[id].cost; cd = f.mgCd[id] || 0; mx = KIT[id].cd || 1; ready = avail(f, id); }
+        if (id){ ctx.fillStyle = '#10131f'; ctx.fillRect(x, y, bw, bh); glyph(ctx, id, cx, cy - 2, T2); lab = KIT[id].sh; sub = id === 'mahoraga' ? (unlocked(f) ? '' : unlockN(f) + '/' + NINE.length * UNLOCK) : '-' + KIT[id].cost; cd = f.mgCd[id] || 0; mx = KIT[id].cd || 1; ready = avail(f, id); }
         else { ctx.fillStyle = '#0b0d14'; ctx.fillRect(x, y, bw, bh); ready = false; lab = ''; } }
-      else { icon(ctx, kk, x, y, bw, bh, cx, cy, T2); lab = SETNAME[kk]; ready = kk !== 'r' || unlocked(f); if (kk === 'r') sub = mahoOut(f) ? 'OUT' : unlocked(f) ? 'READY' : unlockN(f) + '/18'; }
+      else { icon(ctx, kk, x, y, bw, bh, cx, cy, T2); lab = SETNAME[kk]; ready = kk !== 'r' || unlocked(f); if (kk === 'r') sub = mahoOut(f) ? 'OUT' : unlocked(f) ? 'READY' : unlockN(f) + '/' + NINE.length * UNLOCK; }
       if (cd > 0.05){ ctx.fillStyle = 'rgba(15,18,30,.78)'; ctx.fillRect(x, y, bw, bh * Math.min(1, cd / mx)); }
       else if (id && !ready){ ctx.fillStyle = 'rgba(15,18,30,.55)'; ctx.fillRect(x, y, bw, bh); }
       ctx.strokeStyle = S && id ? (ready ? '#ffd93d' : '#556') : S ? '#2a2f3c' : (ready ? '#8fa0ff' : '#556'); ctx.lineWidth = 2; ctx.strokeRect(x, y, bw, bh);
@@ -7360,7 +7461,7 @@ const MG = (() => {
     if (id === 'deer') return [{t: 'self', r: DEER_R, col: '#9affc0', faint: true}];
     if (id === 'serpent') return [{t: 'cone', range: SERP_R, half: SERP_HALF, col}];
     if (id === 'elephant') return [{t: 'cone', range: ELE_R, half: ELE_HALF, col: '#8fd0ff'}];
-    return [{t: 'self', r: MAHO_R, col: '#ffffff'}];
+    return [{t: 'circle', range: MD_RANGE, r: MD_R, col: '#ffffff'}];
   }
   // ---------------- bot ----------------
   // ---------------- bot ----------------
@@ -7399,7 +7500,7 @@ const MG = (() => {
     if (hpk < 0.7 && d > (dive ? 200 : 150) && !sums.some(m => m.f === f && m.deer) && spend('deer') && go('w', 'r')) return;   // safe moment: deer, then stay near it
     if (untouch) return;                                                     // Infinity / Susanoo / flip: wait it out
     // ---- ult ----
-    if (unlocked(f) && !mahoOut(f) && d < 450 && (easy || o.hp > 15 || stuck)) { if (go('r', 'r')) return; }
+    if (unlocked(f) && !mahoOut(f) && d < MD_RANGE + 60 && (easy || o.hp > 15 || stuck)) { if (go('r', 'r')) return; }
     // ---- combos off a stun / slow (Normal + Hard) ----
     if (!easy && stuck){
       const st = Math.max(o.stun || 0, o.root || 0, o.knockT || 0);
@@ -7427,6 +7528,7 @@ const MG = (() => {
   const hazards = f => {
     const out = [];
     for (const x of fxs) if (x.k === 'warn' && x.f && x.f.team !== f.team) out.push({ref: x, x: x.x, y: x.y, r: x.R + f.r * 0.5 + 12, rating: 1});
+    for (const m of sums) if (m.drop && m.i === 0 && m.t < MD_DELAY && m.f.team !== f.team) out.push({ref: m, x: m.x, y: m.y, r: MD_R + f.r * 0.5 + 10, rating: 2});
     for (const m of sums) if (m.boss && m.slam && !m.slam.hit && m.f.team !== f.team) out.push({ref: m.slam, x: m.slam.x, y: m.slam.y, r: MAHO_R + f.r * 0.5 + 12, rating: 2});
     return out;
   };
@@ -8722,11 +8824,11 @@ const INFO = {
     r: ["Fire a tether at the enemy or a wall at medium range and get pulled in, much faster than walking. Nothing can hurt him on the way but a stun can stop him. Any ability except W interrupts it, R again lets go and rolls. At the end he slashes the enemy, then kicks them back and stuns them for 1 second. Costs 1 ODM charge, not the ultimate meter.", "Aim for the neck."]
   },
   megumi: {
-    p: ["SHADOW METER", "Every shikigami costs Shadow Meter, which refills on its own, and each one has its own cooldown. Press a key to open a set, then a second key to summon: Q sets deal damage, W sets move or heal him, E sets control, R holds Mahoraga.", "Megumi Fushiguro, heir of the Ten Shadows."],
+    p: ["SHADOW METER", "Every shikigami costs Shadow Meter, which refills on its own, and each one has its own cooldown. Press a key to open a set, then a second key to summon; the shikigami comes out the moment the second key is released. Q is Damage, W is Mobility, E is Utility, R holds Mahoraga.", "Megumi Fushiguro, heir of the Ten Shadows."],
     q: ["Q then Q: Divine Dogs leap out of his shadow and slash twice. Q then W: Nue dives on the cursor after a short warning, damaging and stunning. Q then E: Piercing Ox charges in a straight line. Q then R: Tiger Funeral sends one heavy cut flying.", "Damage set. Every shadow bites."],
-    w: ["W then W: a Toad pops up at the cursor and its tongue pulls him to it. W then E: Rabbit Escape wraps him in fluff for 2 seconds; nothing can touch him, but he can't act. W then R: Round Deer stands behind him and heals him while he stays close, until it fades or is broken.", "Movement and healing set."],
-    e: ["E then E: the Great Serpent strikes ahead and coils around the first enemy it catches, holding them in place. E then R: Max Elephant sprays water in a cone, slowing enemies by half.", "Utility set. Hold them, drown them."],
-    r: ["R then R: summon Mahoraga. Use all nine shikigami twice to unlock it. It drains the Shadow Meter, can't be killed, walks at the enemy and slams the ground after a black shadow warning, damaging and stunning. It can still be stunned and slowed.", "The one shikigami no one has ever tamed."]
+    w: ["W then W: a Toad pops up at the cursor and its tongue pulls him to it. W then E: Rabbit Escape wraps him in fluff for 2 seconds; nothing can touch him, but he can't act. W then R: Round Deer stands behind him and heals him while he stays close, until it fades or is broken.", "Mobility set. Get out, heal up."],
+    e: ["E then E: the Great Serpent strikes ahead and coils around the first enemy it catches, holding them in place. E then R: Max Elephant sprays water in a cone, slowing enemies by half.", "Utility set. Hold them, slow them."],
+    r: ["R then R: Mahoraga drops from the sky on the marked spot, crushing what is under it: the centre stuns for 1 second, the outer area slows. Use all nine shikigami once to unlock it. It drains the Shadow Meter, can't be killed, walks at the enemy and slams the ground after a black shadow warning, damaging and stunning. It can still be stunned and slowed.", "The one shikigami no one has ever tamed."]
   },
   sasuke: {
     p: ["SHARINGAN", "The next skillshot or area attack aimed at him is read and dodged with a blink away. It needs time to recharge, and basic attacks and lock-on attacks still land.", "The Uchiha eye sees every move before it lands."],
