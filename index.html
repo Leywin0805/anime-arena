@@ -5319,6 +5319,83 @@ const JW = (() => {
   return {sol, proxyOf, q, w, dagger, r, update, pose, depth, ground, top, hud, bot, hard, style, target, hurtProxy, reset, mark, AURA_R};
 })();
 
+// ---------- PXL: shared pixel-effect painter (hard colour bands + 4x4 dither, PX-sized blocks, stateless) ----------
+const PXL = (() => {
+  const PX = 2, BAY = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const cv2 = typeof document !== 'undefined' && document.createElement ? document.createElement('canvas') : null, c2 = cv2 && cv2.getContext('2d');
+  const hsh = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const wob = (a, s, amp) => 1 + amp * (Math.sin(a * 5 + s) * 0.6 + Math.sin(a * 11 - s * 1.7) * 0.4);
+  const noise = (x, y) => { const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v), h = (p, q) => hsh(p * 57 + q);
+    return (h(i, j) * (1 - a) + h(i + 1, j) * a) * (1 - b) + (h(i, j + 1) * (1 - a) + h(i + 1, j + 1) * a) * b; };
+  // palettes: 1 darkest ... 5 brightest, entries are [r,g,b,alpha]
+  const P = {
+    wind: [[14, 40, 96], [38, 100, 200], [80, 170, 245], [170, 228, 255], [255, 255, 255]],
+    smoke: [[70, 70, 86], [120, 122, 138], [168, 170, 184], [212, 214, 224], [248, 248, 252]],
+    chakra: [[110, 24, 8], [196, 60, 10], [242, 118, 18], [255, 184, 52], [255, 244, 180]],
+    dust: [[58, 46, 36], [102, 84, 62], [148, 126, 96], [190, 170, 134], [228, 214, 180]],
+    fire: [[96, 12, 8], [190, 38, 8], [246, 108, 10], [255, 190, 40], [255, 248, 196]],
+    black: [[2, 0, 6], [16, 6, 34], [58, 24, 110], [120, 68, 210], [206, 170, 255]],
+    violet: [[30, 12, 72], [76, 38, 170], [132, 84, 240], [190, 156, 255], [248, 240, 255]],
+    volt: [[10, 36, 96], [20, 96, 180], [56, 176, 240], [150, 232, 255], [255, 255, 255]],
+    eye: [[40, 0, 8], [116, 6, 22], [196, 16, 40], [255, 62, 80], [255, 190, 196]]
+  };
+  // a buffer covering [x0,x1] x [y0,y1] (screen px, origin = the effect)
+  function buf(x0, y0, x1, y1, pal, alpha){
+    const ox = Math.floor(x0 / PX), oy = Math.floor(y0 / PX), w = Math.max(1, Math.ceil(x1 / PX) - ox), h = Math.max(1, Math.ceil(y1 / PX) - oy), d = new Uint8Array(w * h), C = P[pal];
+    const set = (x, y, c) => { const i = Math.floor(x / PX) - ox, j = Math.floor(y / PX) - oy; if (i >= 0 && j >= 0 && i < w && j < h) d[j * w + i] = c; };
+    const dot = (x, y, c, s) => { for (let a = 0; a < (s || 1); a++) for (let b = 0; b < (s || 1); b++) set(x + a * PX, y + b * PX, c); };
+    const line = (ax, ay, bx, by, c, s) => { const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / PX)); for (let i = 0; i <= n; i++) dot(ax + (bx - ax) * i / n, ay + (by - ay) * i / n, c, s); };
+    const field = fn => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++){ const c = fn((i + ox + 0.5) * PX, (j + oy + 0.5) * PX, (BAY[(j & 3) * 4 + (i & 3)] + 0.5) / 16); if (c) d[j * w + i] = c; } };
+    const show = () => { cv2.width = w; cv2.height = h; const im = c2.createImageData(w, h); for (let k = 0; k < d.length; k++){ if (!d[k]) continue; const p = C[d[k] - 1]; im.data[k * 4] = p[0]; im.data[k * 4 + 1] = p[1]; im.data[k * 4 + 2] = p[2]; im.data[k * 4 + 3] = 255; }
+      c2.putImageData(im, 0, 0); const a = ctx.globalAlpha; if (alpha !== undefined) ctx.globalAlpha = a * alpha; ctx.imageSmoothingEnabled = false; ctx.drawImage(cv2, ox * PX, oy * PX, w * PX, h * PX); ctx.globalAlpha = a; };
+    return {set, dot, line, field, show};
+  }
+  // ---- generic shapes (call inside an at() block: origin = effect, units = screen px) ----
+  // particles thrown outward on the ground plane, lifted and pulled back by gravity
+  function debris(pal, s, n, age, R, lift, tilt){
+    const b = buf(-R * 3, -lift * 1.2 - 20, R * 3, R * 2, pal);
+    for (let i = 0; i < n; i++){ const a = hsh(s + i) * 6.283, v = R * (0.6 + hsh(s + i + 50)), vz = lift * (0.5 + hsh(s + i + 90)), z = vz * age - 450 * age * age; if (z < 0) continue;
+      b.dot(Math.cos(a) * v * age * 2, Math.sin(a) * v * age * 2 * tilt - z, 2 + (i % 4), hsh(s + i + 7) > 0.6 ? 2 : 1); }
+    b.show();
+  }
+  // expanding ring on the floor
+  function ring(pal, R, u, tilt, thick){
+    const r = R * (0.25 + 0.75 * (1 - Math.pow(1 - u, 3))), b = buf(-r - 8, -r * tilt - 8, r + 8, r * tilt + 8, pal);
+    b.field((x, y, t) => { const d = Math.hypot(x, y / tilt), e = (r * wob(Math.atan2(y, x), u * 9, 0.04) - d) / (thick * (1 - u) + 3); return e >= 0 && e < 1 && t > u - 0.4 ? (e < 0.2 ? 5 : e < 0.45 ? 4 : e < 0.75 ? 3 : 2) : 0; });
+    b.show();
+  }
+  // puffs of smoke that swell, rise and dissolve
+  function smoke(pal, s, age, dur, R, cy){
+    const u = Math.min(1, age / dur), b = buf(-R * 2.2, cy - R * 2.6, R * 2.2, cy + R * 1.6, pal), L = [];
+    for (let i = 0; i < 7; i++){ const a = i / 7 * 6.283 + hsh(s + i), k = 1 - Math.pow(1 - u, 2); L.push([Math.cos(a) * R * (i ? k * 1.1 : 0), cy + Math.sin(a) * R * 0.7 * k - u * R * 0.8 * hsh(s + i + 3), R * (i ? 0.55 : 0.8) * (0.6 + 0.6 * k)]); }
+    b.field((x, y, t) => { for (let i = L.length - 1; i >= 0; i--){ const [cx, cy2, r] = L[i], d = Math.hypot(x - cx, y - cy2); if (d > r) continue; if (t < (u - 0.45) * 1.9) return 0; const lit = (-(x - cx) - (y - cy2)) / (r * 1.4) + 0.5 + (t - 0.5) * 0.25; return d > r - 2 ? 1 : lit > 0.85 ? 5 : lit > 0.55 ? 4 : lit > 0.2 ? 3 : 2; } return 0; });
+    b.show();
+  }
+  // a fireball: hot core, licking tail trailing opposite to the direction ang
+  function fireball(pal, time, ang, R, len, cy){
+    const ca = Math.cos(ang), sa = Math.sin(ang), b = buf(-len - R, cy - len - R, len + R, cy + len + R, pal);
+    b.field((x, y, t) => { const dx = x, dy = y - cy, f = dx * ca + dy * sa, s = -dx * sa + dy * ca, back = Math.max(0, -f);
+      const n = noise((f + time * 260) / 11, s / 8), w = f > 0 ? Math.sqrt(Math.max(0, R * R - f * f)) : R * Math.max(0, 1 - back / len) * (0.75 + 0.6 * n);
+      if (w <= 0 || Math.abs(s) > w) return 0; const heat = 1.25 - Math.abs(s) / w * 0.6 - back / len * 0.9 + (n - 0.5) * 0.7 + (t - 0.5) * 0.16;
+      return heat > 1 ? 5 : heat > 0.75 ? 4 : heat > 0.48 ? 3 : heat > 0.22 ? 2 : t > 0.4 ? 1 : 0; });
+    b.show();
+  }
+  // flames licking upward from an ellipse on the floor
+  function flames(pal, time, rx, ry, H, s, amt){
+    const b = buf(-rx - 6, -H - ry, rx + 6, ry + 6, pal);
+    b.field((x, y, t) => { const nx = x / rx; if (Math.abs(nx) >= 1) return 0; const base = ry * Math.sqrt(1 - nx * nx), h = H * amt * (0.45 + 0.9 * noise(x / 9 + s, time * 5)) * (1 - nx * nx * 0.6), up = base - y;
+      if (up < 0 || up > h) return 0; const v = 1 - up / h + (noise(x / 6, (y + time * 110) / 9) - 0.5) * 0.9; return v > 0.95 ? 5 : v > 0.72 ? 4 : v > 0.48 ? 3 : v > 0.25 ? 2 : t > 0.55 ? 1 : 0; });
+    b.show();
+  }
+  // jagged electric arcs from a point
+  function zap(pal, s, n, R, cy){
+    const b = buf(-R - 8, cy - R - 8, R + 8, cy + R + 8, pal);
+    for (let i = 0; i < n; i++){ const a = hsh(s + i) * 6.283; let px = 0, py = cy; const pts = [[px, py]]; for (let j = 1; j <= 4; j++){ const d = R * j / 4 * (0.6 + 0.6 * hsh(s + i + 7)), aa = a + (hsh(s + i * 9 + j) - 0.5) * 1.1; px = Math.cos(aa) * d; py = cy + Math.sin(aa) * d * 0.8; pts.push([px, py]); }
+      for (const [c, w] of [[2, 3], [4, 2], [5, 1]]) for (let j = 0; j < 4; j++) b.line(pts[j][0], pts[j][1], pts[j + 1][0], pts[j + 1][1], c, w); }
+    b.show();
+  }
+  return {PX, hsh, wob, noise, buf, debris, ring, smoke, fireball, flames, zap};
+})();
 // ---------- shared ground smash mark (Iron, Kurama slam, Toad landing): dented centre + tangled spiral cracks with thin side branches ----------
 const SMASH_MARKS = [];
 function smashCrack(x, y, R){
@@ -5356,10 +5433,36 @@ const NR = (() => {
   const target = f => human(f) ? (f.nrAimP || {x: mouse.x, y: mouse.y}) : (() => { const t = foe(f); return {x: t.x, y: t.y}; })();
   const clampTo = (c, p, R) => { const dx = p.x - c.x, dy = p.y - c.y, d = Math.hypot(dx, dy); return d <= R ? {x: p.x, y: p.y} : {x: c.x + dx / d * R, y: c.y + dy / d * R}; };
   const inArena = p => ({x: Math.max(30, Math.min(W - 30, p.x)), y: Math.max(30, Math.min(H - 30, p.y))});
-  function frameDraw(name, t, x, y, o){                        // draw one frame of an FX sheet standing at world (x, y)
+  // ---- pixel painters for the named effects (replace the old sheets) ----
+  const PAINT = {
+    rasen_fly(t){ const R = 27, b = PXL.buf(-44, -44, 44, 44, 'wind');
+      b.field((x, y, th) => { const d = Math.hypot(x, y), a = Math.atan2(y, x);
+        const blade = ((a * 4 / 6.283 - t * 9 + d * 0.035) % 1 + 1) % 1;                                       // four curved wind blades
+        if (d > 9 && d < R + 15 && blade < 0.34 * (1 - (d - 9) / (R + 8))) return blade < 0.07 ? 5 : blade < 0.17 ? 4 : 3;
+        if (d > R * PXL.wob(a, t * 30, 0.05)) return 0;
+        if (d < 8) return 5; const sw = ((a * 2 / 6.283 + t * 13 - d * 0.09) % 1 + 1) % 1, v = 1 - d / R + (sw < 0.4 ? 0.28 : 0) + (th - 0.5) * 0.12;
+        return d > R - 3 ? 4 : v > 0.8 ? 5 : v > 0.5 ? 4 : v > 0.25 ? 3 : 2; });
+      b.show(); },
+    rasen_hit(t){ const u = Math.min(1, t / 0.5), R = 58 * (0.45 + 0.55 * (1 - Math.pow(1 - u, 3))), b = PXL.buf(-R - 10, -R - 10, R + 10, R + 10, 'wind');
+      b.field((x, y, th) => { const d = Math.hypot(x, y), a = Math.atan2(y, x), sw = ((a * 5 / 6.283 - t * 8 + d * 0.04) % 1 + 1) % 1; if (d > R * PXL.wob(a, t * 25, 0.06)) return 0;
+        if (t < 0.07) return d < R * 0.7 ? 5 : 4; if (th < (u - 0.5) * 2) return 0; const e = (R - d) / R;
+        return e < 0.09 ? 5 : e < 0.18 ? 4 : sw < 0.16 ? (e < 0.5 ? 4 : 5) : sw < 0.3 && th > u ? 3 : th > 0.55 + u * 0.4 ? 2 : 0; });
+      b.show(); PXL.debris('wind', 31, 24, t, 46, 170, 0.8); },
+    poof(t, o){ PXL.smoke('smoke', 11, t, 0.55, o && o.big ? 40 : 21, -6); },
+    toad_shadow(t){ const k = Math.min(1, t / 0.375 + 0.2), R = 85 * k, b = PXL.buf(-R, -R * TILT, R, R * TILT, 'black');
+      b.field((x, y, th) => { const e = Math.hypot(x, y / TILT) / R; return e > 1 ? 0 : e < 0.7 ? (th < 0.35 + 0.4 * k ? 1 : 0) : (th < 0.3 ? 2 : 0); }); b.show(); }
+  };
+  function frameDraw(name, t, x, y, o){
+    if (PAINT[name]){ const d = FXI[name]; if (d && d.loop === -1 && t * d.fps >= d.frames) return;
+      at(x, y, () => { if (o && o.al !== undefined) ctx.globalAlpha = o.al; ctx.translate(0, -((o && o.lift) || 0)); PAINT[name](t, o); }); return; }
     const d = FXI[name]; if (!d || !d.img.complete) return;
     let fr = Math.floor(t * d.fps); fr = d.loop === 0 ? fr % d.frames : Math.min(fr, d.frames - 1); if (d.loop === -1 && t * d.fps >= d.frames) return;
     at(x, y, () => { if (o && o.al !== undefined) ctx.globalAlpha = o.al; ctx.drawImage(d.img, fr * d.frameW, 0, d.frameW, d.frameH, -d.ox, -d.oy - ((o && o.lift) || 0), d.frameW, d.frameH); });
+  }
+  function foxAura(f){ at(f.x, f.y, () => { PXL.flames('chakra', T, 62, 16, 46, 3, 1); for (let i = 0; i < 14; i++){ const q = (T * 0.9 + PXL.hsh(i)) % 1, b = PXL.buf(-80, -130, 80, 10, 'chakra'); b.dot((PXL.hsh(i + 5) - 0.5) * 130 + Math.sin(T * 4 + i) * 6, -q * 110, q < 0.4 ? 4 : 3, q < 0.5 ? 2 : 1); b.show(); } }); }
+  function jutsuGround(){
+    for (const o of toads){ const a = o.t - E_DELAY; if (a >= 0 && a < 0.55) at(o.x, o.y, () => { PXL.ring('dust', E_R * CAM_Z * 1.15, a / 0.55, TILT, 30); PXL.debris('dust', 7, 28, a, 70, 220, TILT); }); }
+    for (const b of bursts) if (b.slam && b.t < 0.55) at(b.x, b.y, () => { PXL.ring('chakra', SLAM_R * CAM_Z, b.t / 0.55, TILT, 34); PXL.debris('chakra', 19, 24, b.t, 60, 230, TILT); });
   }
   const spawnFx = (n, x, y, o) => fxs.push(Object.assign({n, x, y, t: 0}, o || {}));
   const casters = f => {
@@ -5470,6 +5573,7 @@ const NR = (() => {
     for (const c of clones) if (!c.dead) push({y: c.y, fn: () => drawClone(c)});
     for (const b of bullets) if (b.nrQ) push({y: b.y, fn: () => frameDraw('rasen_fly', T, b.x, b.y, {lift: 22})});
     for (const o of toads) if (o.t >= 0.35) push({y: o.y + 1, fn: () => drawToad(o)});
+    for (const f of nrs()) if (f.nrR > 0 && f.hp > 0) push({y: f.y - 2, fn: () => foxAura(f)});
     for (const s of fxs) if (!s.under) push({y: s.y + 2, fn: () => frameDraw(s.n, s.t, s.x, s.y, s)});
     for (const b of bursts) if (!b.slam) push({y: b.y + 2, fn: () => frameDraw('rasen_hit', b.t, b.x, b.y, {lift: 14})});
   }
@@ -5511,6 +5615,7 @@ const NR = (() => {
   }
   function ground(){
     for (const m of SMASH_MARKS) dent(m);
+    jutsuGround();
     for (const o of toads){
       if (o.t < E_DELAY){ const k = Math.min(3, Math.floor(o.t / 0.15)); frameDraw('toad_shadow', k * 0.125, o.x, o.y, {}); }
     }
@@ -5701,46 +5806,56 @@ const SD = (() => {
     return {name: 'q_fire', t: ((f.sdQ.el % cyc) / cyc) * (A.n / A.fps) * 0.999, mode: 'clamp'};
   }
   // ---------------- drawing ----------------
-  function flame(k, wx, wy, sc, ph, sp, alpha){        // one black flame standing at a world point (screen-space sprite, sways and flickers)
-    const F = FIRE; if (!F.img.complete) return;
-    at(wx, wy, () => { ctx.globalAlpha = alpha === undefined ? 1 : alpha; const w = F.w * sc, h = F.h * sc, fl = 1 + 0.1 * Math.sin(T * sp * 3 + ph), sw = 0.16 * Math.sin(T * sp + ph);
-      ctx.transform(1, 0, sw, fl, 0, 0); ctx.drawImage(F.img, k * F.w, 0, F.w, F.h, -Math.round(w / 2), -Math.round(h) + 4, Math.round(w), Math.round(h)); });
-  }
   function ground(){                                    // floors: Amaterasu, Chidori areas, Susanoo radius
     if (!has) return;
-    ctx.save();
-    for (const f of sds()){ const E = f.sdE; if (!E || f.hp <= 0) continue;
-      const g = ctx.createRadialGradient(E.x, E.y, 4, E.x, E.y, E.r); g.addColorStop(0, 'rgba(1,0,6,.97)'); g.addColorStop(0.8, 'rgba(5,2,14,.96)'); g.addColorStop(1, 'rgba(10,3,26,.93)');
-      ctx.beginPath(); ctx.arc(E.x, E.y, E.r, 0, 7); ctx.fillStyle = g; ctx.fill();
-      const fa = Math.min(1, E.t / 0.4); for (const fl of E.fl) flame(fl.k, E.x + fl.ox, E.y + fl.oy, fl.s, fl.ph, fl.sp, fa); }
-    for (const z of zones){ const u = Math.min(1, z.t / ZONE_STRIKE), fade = z.t > ZONE_STRIKE + 0.5 ? Math.max(0, 1 - (z.t - ZONE_STRIKE - 0.5) / 0.4) : 1;
-      ctx.globalAlpha = fade; const g = ctx.createRadialGradient(z.x, z.y, 4, z.x, z.y, z.r); g.addColorStop(0, 'rgba(40,90,200,' + (0.1 + 0.14 * u) + ')'); g.addColorStop(1, 'rgba(60,130,255,' + (0.3 + 0.2 * u) + ')');
-      ctx.beginPath(); ctx.arc(z.x, z.y, z.r, 0, 7); ctx.fillStyle = g; ctx.fill(); ctx.globalAlpha = 1; }
-    for (const f of sds()){ const R = f.sdR; if (!R || f.hp <= 0) continue; const a = Math.min(1, R.t / 0.6);
-      const g = ctx.createRadialGradient(f.x, f.y, 20, f.x, f.y, R_R); g.addColorStop(0, 'rgba(110,70,255,0)'); g.addColorStop(1, 'rgba(110,70,255,' + 0.22 * a + ')'); ctx.beginPath(); ctx.arc(f.x, f.y, R_R, 0, 7); ctx.fillStyle = g; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(180,140,255,' + 0.9 * a + ')'; ctx.shadowColor = '#9b7cff'; ctx.shadowBlur = 16; ctx.stroke(); ctx.shadowBlur = 0;
-      ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(-T * 0.4); ctx.strokeStyle = 'rgba(160,120,255,' + 0.45 * a + ')'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, R_R - 14, 0, 7); ctx.stroke();
-      for (let i = 0; i < 24; i++){ ctx.rotate(Math.PI / 12); ctx.fillStyle = 'rgba(200,170,255,' + 0.6 * a + ')'; ctx.fillRect(R_R - 8, -1.5, i % 2 ? 6 : 12, 3); }
-      for (let i = 0; i < 3; i++){ ctx.rotate(Math.PI * 2 / 3); tomoe(R_R - 30, 0, 12, 'rgba(255,60,85,' + 0.55 * a + ')'); } ctx.restore(); }
-    ctx.restore();
+    for (const f of sds()){ const E = f.sdE; if (!E || f.hp <= 0) continue; const R = E.r * CAM_Z, fa = Math.min(1, E.t / 0.4);
+      at(E.x, E.y, () => {
+        const b = PXL.buf(-R - 6, -R * TILT - 6, R + 6, R * TILT + 6, 'black');
+        b.field((x, y, th) => { const a = Math.atan2(y / TILT, x), d = Math.hypot(x, y / TILT), e = d / (R * fa * PXL.wob(a, T * 6, 0.035)); if (e > 1) return 0; if (e > 0.94) return 4; if (e > 0.88) return th < 0.6 ? 3 : 2;
+          const n = PXL.noise(x / 14 + T * 1.5, y / 9 + T * 3); return n > 0.68 ? 3 : n > 0.5 ? (th < 0.5 ? 2 : 1) : 1; });
+        b.show();
+        const spots = E.fl.filter((_, i) => i % 4 === 0).slice().sort((p, q) => p.oy - q.oy);             // black tongues of fire, violet at the edges
+        for (const fl of spots){ ctx.save(); ctx.translate(fl.ox * CAM_Z, fl.oy * CAM_Z * TILT); flameTongue(fl.ph, 9 + fl.s * 30, 22 + fl.s * 90, fa); ctx.restore(); }
+      }); }
+    for (const z of zones){ const u = Math.min(1, z.t / ZONE_STRIKE), fade = z.t > ZONE_STRIKE + 0.5 ? Math.max(0, 1 - (z.t - ZONE_STRIKE - 0.5) / 0.4) : 1, R = z.r * CAM_Z;
+      at(z.x, z.y, () => { const b = PXL.buf(-R - 6, -R * TILT - 6, R + 6, R * TILT + 6, 'volt', fade);
+        b.field((x, y, th) => { const a = Math.atan2(y / TILT, x), d = Math.hypot(x, y / TILT), e = d / R; if (e > 1.02) return 0; if (e > 0.96) return ((a * 4 + T * 6) % 1 + 1) % 1 < 0.6 ? 4 : 2;
+          if (Math.abs(e - (1 - u)) < 0.03) return 5; const n = PXL.noise(x / 7 + Math.floor(T * 14) * 9, y / 7); if (Math.abs(n - 0.5) < 0.025 + 0.02 * u) return u > 0.6 ? 4 : 3; return th < 0.12 + 0.22 * u ? 2 : 0; });
+        b.show(); }); }
+    for (const f of sds()){ const S = f.sdR; if (!S || f.hp <= 0) continue; const a = Math.min(1, S.t / 0.6), R = R_R * CAM_Z;
+      at(f.x, f.y, () => { const b = PXL.buf(-R - 8, -R * TILT - 8, R + 8, R * TILT + 8, 'violet', a);
+        b.field((x, y, th) => { const an = Math.atan2(y / TILT, x), d = Math.hypot(x, y / TILT), e = d / R; if (e > 1) return 0; if (e > 0.985) return 4; if (e > 0.96) return 3;
+          if (e > 0.9 && e < 0.94) return ((an * 24 / 6.283 - T * 1.5) % 1 + 1) % 1 < 0.45 ? 3 : 0;
+          const sw = ((an * 3 / 6.283 + e * 1.4 - T * 0.35) % 1 + 1) % 1; return e > 0.7 && th < (e - 0.7) * 0.9 ? 2 : sw < 0.04 && e > 0.35 && th < 0.5 ? 2 : 0; });
+        b.show();
+        for (let i = 0; i < 3; i++){ const an = -T * 0.4 + i * 2.094; ctx.save(); ctx.translate(Math.cos(an) * R * 0.82, Math.sin(an) * R * 0.82 * TILT); tomoe(0, 0, 10, '#c41028'); ctx.restore(); } }); }
   }
+  function flameTongue(ph, w, h, al){ const b = PXL.buf(-w - 4, -h - 4, w + 4, 6, 'black', al);
+    b.field((x, y, th) => { const up = -y; if (up < 0 || up > h) return 0; const q = up / h, cx = Math.sin(T * 7 + ph + up * 0.12) * w * 0.55 * q, wd = w * (1 - q) * (0.7 + 0.5 * PXL.noise(ph + x / 7, (y + T * 90) / 8)), e = Math.abs(x - cx) / Math.max(1, wd);
+      return e > 1 ? 0 : e > 0.72 ? (q > 0.6 ? 3 : 4) : e > 0.5 ? 3 : q > 0.75 && th > 0.5 ? 2 : 1; });
+    b.show(); }
   function tomoe(x, y, r, col){                         // one Sharingan tomoe: a comma
     ctx.save(); ctx.translate(x, y); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, 0, r * 0.55, 0, 7); ctx.fill();
     ctx.beginPath(); ctx.moveTo(-r * 0.4, -r * 0.35); ctx.quadraticCurveTo(r * 0.3, -r * 1.35, r * 1.15, -r * 0.55); ctx.quadraticCurveTo(r * 0.45, -r * 0.8, r * 0.3, -r * 0.1); ctx.closePath(); ctx.fill(); ctx.restore();
   }
-  function drawBall(b){                                 // pixel comet: white-yellow core, orange body, dark red tail
-    if (!FB.img.complete) return; const k = Math.floor(T * 16 + b.x * 0.05) % FB.n, ax = b.vx, ay = b.vy * TILT, an = Math.atan2(ay, ax), sc = 1.45;
-    at(b.x, b.y, () => { const lift = -22; ctx.translate(0, lift);
-      const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 34); g.addColorStop(0, 'rgba(255,190,60,.55)'); g.addColorStop(1, 'rgba(255,80,0,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 34, 0, 7); ctx.fill();
-      ctx.rotate(an + Math.PI); ctx.drawImage(FB.img, k * FB.w, 0, FB.w, FB.h, -Math.round(FB.hx * sc), -Math.round(FB.h * sc / 2), Math.round(FB.w * sc), Math.round(FB.h * sc)); });
+  function drawBall(b){                                 // rolling fireball: white-hot core, ragged tail, embers
+    at(b.x, b.y, () => { const an = Math.atan2(b.vy * TILT, b.vx); PXL.fireball('fire', T + b.x * 0.01, an, 19, 76, -22);
+      const e = PXL.buf(-90, -112, 90, 68, 'fire'); for (let i = 0; i < 14; i++){ const q = (T * 2.6 + PXL.hsh(i + 3)) % 1, side = (PXL.hsh(i) - 0.5) * 44, back = q * 82; e.dot(-Math.cos(an) * back - Math.sin(an) * side, -22 - Math.sin(an) * back + Math.cos(an) * side - q * 10, q < 0.35 ? 5 : q < 0.65 ? 4 : 2, q < 0.4 ? 2 : 1); } e.show(); });
   }
   function proj(c, p){ return [(p.x - c.x) * CAM_Z, (p.y - c.y) * CAM_Z * TILT]; }
-  function drawSlash(s){
+  function drawSlash(s){                                // Susanoo blade wave: thick violet crescent with a white edge and a torn trail
     const c = {x: s.x, y: s.y};
-    at(c.x, c.y, () => { ctx.lineCap = 'round'; const o = proj(c, {x: s.x0, y: s.y0}), A = proj(c, {x: s.ax, y: s.ay}), B = proj(c, {x: s.bx, y: s.by}), tip = proj(c, {x: s.x + Math.cos(s.ang) * 20, y: s.y + Math.sin(s.ang) * 20}), L = -28;
-      const gr = ctx.createLinearGradient(o[0], o[1] + L, 0, L); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(190,150,255,.7)'); ctx.strokeStyle = gr; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(o[0], o[1] + L); ctx.lineTo(0, L); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(A[0], A[1] + L); ctx.quadraticCurveTo(tip[0] * 2, tip[1] * 2 + L, B[0], B[1] + L);
-      for (const [w, col] of [[13, 'rgba(120,50,255,.4)'], [6, 'rgba(165,100,255,.9)'], [2.5, '#f3eaff']]){ ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke(); } });
+    at(c.x, c.y, () => { const o = proj(c, {x: s.x0, y: s.y0}), A = proj(c, {x: s.ax, y: s.ay}), B = proj(c, {x: s.bx, y: s.by}), tip = proj(c, {x: s.x + Math.cos(s.ang) * 20, y: s.y + Math.sin(s.ang) * 20}), L = -28;
+      const trail = PXL.buf(Math.min(o[0], 0) - 30, Math.min(o[1], 0) - 70, Math.max(o[0], 0) + 30, Math.max(o[1], 0) + 20, 'violet');
+      for (let i = 0; i < 60; i++){ const q = PXL.hsh(i + 1), j = (PXL.hsh(i + 9) - 0.5) * 30 * (1 - q * 0.5), x = o[0] * q, y = o[1] * q + L; trail.dot(x + j * 0.4, y + j, q < 0.25 ? 4 : q < 0.55 ? 3 : 2, q < 0.4 ? 2 : 1); }
+      trail.show();
+      const m = [(A[0] + B[0]) / 4 + tip[0], (A[1] + B[1]) / 4 + tip[1]], R = Math.hypot(A[0] - B[0], A[1] - B[1]) / 2 + 30;
+      const b = PXL.buf(-R, L - R, R, L + R, 'violet'), P = [];
+      for (let i = 0; i <= 22; i++){ const t = i / 22, u = 1 - t; P.push([u * u * A[0] + 2 * u * t * tip[0] * 2 + t * t * B[0], u * u * A[1] + 2 * u * t * tip[1] * 2 + t * t * B[1] + L, Math.sin(Math.PI * t)]); }
+      const k = Math.hypot(tip[0], tip[1]) || 1, fx0 = tip[0] / k, fy0 = tip[1] / k;
+      for (const [col, wid, off] of [[2, 20, -13], [3, 13, -7], [4, 8, -2], [5, 4, 1]]) for (let i = 0; i < 22; i++){ const [x0, y0, w0] = P[i], [x1, y1, w1] = P[i + 1], n = Math.ceil(wid * (w0 + w1) / 2 / PXL.PX);
+        for (let j = 0; j <= n; j++){ const d = off + j * PXL.PX * 0.9 - wid * w0 / 2; b.line(x0 + fx0 * d, y0 + fy0 * d, x1 + fx0 * d, y1 + fy0 * d, col, 1); } }
+      b.show(); });
   }
   function drawHolo(f){
     const R = f.sdR, img = SUSI[(f.a3 && f.a3.dir) || 'S']; if (!img || !img.complete) return;
@@ -5762,32 +5877,33 @@ const SD = (() => {
   }
   function drawBolts(z){
     const q = z.t - ZONE_STRIKE; if (q < 0) return;
-    for (const b of z.bl){ if (q < b.d) continue; if (!b.c) b.c = boltCells(b); const p = Math.min(1, (q - b.d) / 0.1), al = Math.max(0, 1 - Math.max(0, q - b.d - 0.12) / 0.4), fl = 0.75 + 0.25 * Math.sin(T * 90 + b.x), head = -640 * (1 - p) / G;
-      at(b.x, b.y, () => { ctx.globalAlpha = al * fl;
-        ctx.fillStyle = '#0e6d86'; for (const [gx, gy] of b.c.halo) if (gy >= head - 2) ctx.fillRect(gx * G, gy * G, G, G);
-        ctx.fillStyle = '#78f0ff'; for (const [gx, gy] of b.c.cells) if (gy >= head) ctx.fillRect(gx * G - 1, gy * G - 1, G + 2, G + 2);
-        ctx.fillStyle = '#ffffff'; for (const [gx, gy] of b.c.cells) if (gy >= head) ctx.fillRect(gx * G, gy * G, G, G);
-        if (p >= 1){ const u = Math.min(1, (q - b.d - 0.1) / 0.25), gl = ctx.createRadialGradient(0, 0, 1, 0, 0, 40 * (0.5 + u)); gl.addColorStop(0, 'rgba(210,250,255,.9)'); gl.addColorStop(0.4, 'rgba(70,170,255,.45)'); gl.addColorStop(1, 'rgba(40,100,255,0)');
-          ctx.fillStyle = gl; ctx.beginPath(); ctx.ellipse(0, 0, 40 * (0.5 + u), 14 * (0.5 + u), 0, 0, 7); ctx.fill();
-          ctx.fillStyle = '#e6fbff'; for (const [ox, oy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [-2, 0], [2, 0], [0, 1]]) ctx.fillRect(ox * G, oy * G, G, G); } }); }
+    for (const b of z.bl){ if (q < b.d) continue; const age = q - b.d; if (age > 0.5) continue; const flick = Math.floor(T * 30), s = b.x * 1.7 + b.y * 2.3 + flick * 13;
+      at(b.x, b.y, () => { if (age < 0.34 && !(age > 0.2 && flick % 2)){ const g = PXL.buf(-90, -460, 90, 10, 'volt'), pts = [[0, 0]]; let x = 0, y = 0, i = 0;
+            while (y > -440){ y -= 24 + PXL.hsh(s + i) * 26; x = (PXL.hsh(s + i + 40) - 0.5) * 50; pts.push([x, y]); i++; }
+            for (const [c, w] of [[2, 6], [3, 4], [4, 2], [5, 1]]) for (let j = 0; j < pts.length - 1; j++){ g.line(pts[j][0] - w, pts[j][1], pts[j + 1][0] - w, pts[j + 1][1], c, w); if (c === 4 && j % 3 === 1) g.line(pts[j][0], pts[j][1], pts[j][0] + (j % 2 ? 34 : -34), pts[j][1] + 22, 3, 1); }
+            g.show(); }
+          if (age < 0.4){ PXL.ring('volt', 40, age / 0.4, TILT, 18); PXL.debris('volt', s, 10, age, 30, 170, TILT); PXL.zap('volt', s + 5, 5, 30 * (1 - age), -8); } }); }
   }
   function drawPuff(p){
-    const u = p.t / 0.7; at(p.x, p.y, () => {
-      if (p.k === 'blink'){ ctx.strokeStyle = 'rgba(255,60,85,' + (1 - u) + ')'; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(0, -30, 18 + u * 46, 30 + u * 18, 0, 0, 7); ctx.stroke(); for (let i = 0; i < 3; i++) tomoe(Math.cos(T * 9 + i * 2.1) * (16 + u * 40), -30 + Math.sin(T * 9 + i * 2.1) * (20 + u * 14), 5, 'rgba(255,60,85,' + (1 - u) + ')'); }
-      if (p.k === 'boom'){ ctx.fillStyle = 'rgba(255,170,50,' + (0.85 - u) + ')'; ctx.beginPath(); ctx.arc(0, -20, 12 + u * 46, 0, 7); ctx.fill(); }
-      if (p.k === 'muzzle'){ ctx.fillStyle = 'rgba(255,200,80,' + (0.9 - u * 1.4) + ')'; ctx.beginPath(); ctx.arc(0, -26, 10 + u * 22, 0, 7); ctx.fill(); }
-      if (p.k === 'ring'){ ctx.fillStyle = 'rgba(190,230,255,' + (0.7 * (1 - u)) + ')'; ctx.beginPath(); ctx.ellipse(0, -10, 14 + u * 40, (14 + u * 40) * TILT, 0, 0, 7); ctx.fill(); }
-      if (p.k === 'ignite'){ ctx.fillStyle = 'rgba(120,60,255,' + (0.7 - u) + ')'; ctx.beginPath(); ctx.ellipse(0, 0, u * 160, u * 160 * TILT, 0, 0, 7); ctx.fill(); } });
+    const u = p.t / 0.7, s = Math.round(p.x + p.y); at(p.x, p.y, () => {
+      if (p.k === 'blink'){ PXL.smoke('eye', 5, p.t, 0.45, 18, -30); if (u < 0.7) for (let i = 0; i < 3; i++) tomoe(Math.cos(T * 9 + i * 2.1) * (16 + u * 40), -30 + Math.sin(T * 9 + i * 2.1) * (20 + u * 14), 6, 'rgba(255,60,80,' + (1 - u) + ')'); }
+      if (p.k === 'boom'){ if (p.t < 0.5){ const R = 16 + 40 * (1 - Math.pow(1 - u, 2)), b = PXL.buf(-R - 8, -20 - R - 8, R + 8, -20 + R + 8, 'fire');
+            b.field((x, y, th) => { const d = Math.hypot(x, y + 20), e = d / (R * (0.7 + 0.6 * PXL.noise(Math.atan2(y + 20, x) * 4 + s, p.t * 6))); if (e > 1 || th < (u - 0.3) * 2.2) return 0; if (p.t < 0.06) return 5; const v = 1 - e + (0.35 - u) * 0.8; return v > 0.55 ? 5 : v > 0.35 ? 4 : v > 0.15 ? 3 : v > 0 ? 2 : 1; });
+            b.show(); } PXL.debris('fire', s, 18, p.t, 40, 200, TILT); }
+      if (p.k === 'muzzle' && p.t < 0.2) PXL.fireball('fire', p.t, p.a || 0, 9 + p.t * 40, 22, -26);
+      if (p.k === 'ring') PXL.ring('volt', 54, u, TILT, 16);
+      if (p.k === 'ignite'){ PXL.ring('black', E_R * CAM_Z * 1.2, u, TILT, 34); PXL.debris('black', s, 30, p.t, 70, 230, TILT); } });
   }
-  function blackBurn(tg){                               // the Todoroki burn sheet, flooded black with a violet rim
-    const B = ST3.S.burn; if (!B || !B.img || !B.img.complete || !gc) return; const k = Math.floor(T * B.fps) % B.n;
-    gc.width = B.w + 4; gc.height = B.h + 4; const g = gc.getContext('2d'); g.clearRect(0, 0, gc.width, gc.height);
-    g.globalCompositeOperation = 'source-over'; g.drawImage(B.img, k * B.w, 0, B.w, B.h, 2, 2, B.w, B.h);
-    g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgb(10,3,24)'; g.fillRect(0, 0, gc.width, gc.height);
-    at(tg.x, tg.y, () => { ctx.globalAlpha = 0.95; ctx.shadowColor = '#9b6cff'; ctx.shadowBlur = 8; ctx.drawImage(gc, -B.gx - 2, -B.gy - 2); ctx.shadowBlur = 0; ctx.globalAlpha = 1; });
+  function blackBurn(tg){ at(tg.x, tg.y, () => { PXL.flames('black', T, 19, 7, 50, 8, 1); }); }
+  function auras(push){                                  // Chidori crackling in his hand while it is charged / dashing; violet fire around Susanoo
+    for (const f of sds()){ if (f.hp <= 0) continue;
+      if (f.sdWemp > 0 || f.lunge) push({y: f.y + 2, fn: () => at(f.x + Math.cos(f.aim || 0) * 12, f.y, () => { const s = Math.floor(T * 24); PXL.zap('volt', s, 6, 26, -28); const b = PXL.buf(-12, -40, 12, -16, 'volt'); b.field((x, y) => { const d = Math.hypot(x, y + 28); return d < 4 ? 5 : d < 7 ? 4 : 0; }); b.show(); })});
+      if (f.sdR) push({y: f.y - 2, fn: () => at(f.x, f.y, () => { PXL.flames('violet', T, 58, 17, 70, 5, Math.min(1, f.sdR.t / 0.6)); })});
+    }
   }
   function depth(push){
     if (!has) return;
+    auras(push);
     for (const f of sds()){ if (f.hp <= 0) continue;
       if (f.sdR) push({y: f.y - 1, fn: () => drawHolo(f)}); }
     for (const b of balls) push({y: b.y + 1, fn: () => drawBall(b)});
