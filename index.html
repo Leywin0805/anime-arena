@@ -6822,7 +6822,7 @@ const LV = (() => {
   const has = typeof document !== 'undefined' && !!document.createElement;
   const ODM_MAX = 5, ODM_REC = 3;                              // seconds per charge
   const Q_RANGE = 276, Q_WIND = 0.15, Q_W_MAX = 9, Q_MAX_T = 5, SPIN_DMG = 20, SPIN_KB = 520, SPIN_T = 0.5;
-  const W_R = 100, W_DMG = 7, W_AS = 1.4, W_T = 5, W_HIT = 0.28;
+  const W_R = 140, W_DMG = 7, W_AS = 1.4, W_T = 5, W_HIT = 0.28;
   const E_DIST = 190, E_DMG = 7, E_SIL = 1.0, E_REACH = 58, E_DUR = 0.22;
   const R_RANGE = 360, R_MUL = 1.8, R_WIND = 0.2, R_DMG = 6, R_STUN = 1.0, R_KB = 700, R_SKIP = 22;
   const ROLL_V = 620, ROLL_T = 0.15;
@@ -6897,6 +6897,7 @@ const LV = (() => {
         const a = Math.atan2(tg.y - f.y, tg.x - f.x);
         if (tether){ hit(tg, SPIN_DMG, f, 0, 0); say(f, 0.9, 'SHINZOU WO SASAGEYO'); }
         else hit(tg, W_DMG, f, Math.cos(a) * 200, Math.sin(a) * 200);
+        if (tether) f.cd.w = Math.max(0, f.cd.w - SKILLS.levi.w.cd / 2);   // landed on a tether: half cooldown
       }
     }});
     f.lvAS = W_T; say(f, 0.8, 'ATK SPD +40%');
