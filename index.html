@@ -2313,8 +2313,8 @@ const SJ = (() => {
       ctx.globalAlpha = p.nd ? Math.min(1, p.t / p.life * 2) : Math.min(1, f * 2); ctx.beginPath(); ctx.moveTo(x + c * l * 0.5, y + s * l * 0.5); ctx.lineTo(x - s * h, y + c * h); ctx.lineTo(x - c * l, y - s * l); ctx.lineTo(x + s * h, y - c * h); ctx.closePath(); ctx.fill(); }
     status(); drawCues(); }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (const n of nums){ if (n.t < 0 || !on(n.x, n.y)) continue; const u = n.t / NUM_LIFE, pop = n.t < 0.07 ? 0.5 + 1.0 * n.t / 0.07 : 1 + 0.5 * Math.pow(Math.max(0, 1 - (n.t - 0.07) / 0.1), 2), size = (n.tick ? 10 : 12 + 8 * n.big) * (n.crit ? 1.25 : 1) * pop, rise = n.tick ? 30 * (1 - Math.pow(1 - u, 2.4)) : 92 * u - 74 * u * u;
-      const txt = String(Math.max(1, Math.round(n.v * SHOW))); ctx.save(); ctx.translate(cl(sx(n.x) + n.ox + (n.tick ? 0 : n.sd * 24 * u), 20, SW - 20), Math.max(16, sy(n.y) - 74 - n.oy - rise)); ctx.rotate(n.tilt * (1 - u)); ctx.globalAlpha = u > 0.6 ? (1 - u) / 0.4 : 1; ctx.font = '900 ' + size.toFixed(1) + 'px "Arial Black", Impact, sans-serif';
+    for (const n of nums){ if (n.t < 0 || !on(n.x, n.y)) continue; const u = n.t / NUM_LIFE, pop = n.t < 0.07 ? 0.6 + 0.65 * n.t / 0.07 : 1 + 0.25 * Math.pow(Math.max(0, 1 - (n.t - 0.07) / 0.1), 2), size = (n.tick ? 9 : 11 + 5 * n.big) * (n.crit ? 1.12 : 1) * pop, rise = n.tick ? 30 * (1 - Math.pow(1 - u, 2.4)) : 92 * u - 74 * u * u;
+      const txt = String(Math.max(1, Math.round(n.v * SHOW))); ctx.save(); ctx.translate(cl(sx(n.x) + n.ox + (n.tick ? 0 : n.sd * 24 * u), 20, SW - 20), Math.max(16, sy(n.y) - 74 - n.oy - rise)); if (n.crit && n.t < 0.25) ctx.translate(Math.sin(n.t * 95) * 2.2 * (1 - n.t / 0.25), 0); ctx.rotate(n.tilt * (1 - u)); ctx.globalAlpha = u > 0.6 ? (1 - u) / 0.4 : 1; ctx.font = '900 ' + size.toFixed(1) + 'px "Arial Black", Impact, sans-serif';
       ctx.lineWidth = Math.max(2.5, size * 0.24); ctx.strokeStyle = n.crit ? '#a30d16' : '#1a0d08'; ctx.strokeText(txt, 0, 0); ctx.fillStyle = n.crit ? '#fff2b0' : n.me ? (n.big > 0.35 ? '#ff2f3f' : '#ff6b6b') : n.tick ? '#ffe2a8' : n.big > 0.6 ? '#ff6a1f' : n.big > 0.2 ? '#ffa32e' : '#ffd75e'; ctx.fillText(txt, 0, 0); ctx.restore(); }
     ctx.restore();
   }
@@ -4651,11 +4651,7 @@ function mpHud(){                                  // 2-4 fighter roster: your s
   const L = fighters.filter(f => f.team === meF().team), R = fighters.filter(f => f.team !== meF().team);
   const col = (list, x) => list.forEach((f, i) => {
     const y = 16 + i*30, w = 240, p = Math.max(0, f.hp/f.max);
-    ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(x, y, w, 24);
-    ctx.fillStyle = f.hp > 0 ? teamCol(f) : '#555'; ctx.fillRect(x+2, y+2, (w-4)*p, 20);
-    ctx.strokeStyle = teamCol(f); ctx.lineWidth = 2; ctx.strokeRect(x, y, w, 24);
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText((f.tag || ROSTER[f.id].name).toUpperCase() + (f === meF() ? ' (YOU)' : '') + (f.hp <= 0 ? '  X' : ''), x+8, y+13);
+    HB.bar(f, x+2, y+2, w-4, 20, f.hp > 0 ? teamCol(f) : '#555', (f.tag || ROSTER[f.id].name).toUpperCase() + (f === meF() ? ' (YOU)' : '') + (f.hp <= 0 ? '  X' : ''), 'bold 12px monospace');
   });
   col(L, 16); col(R, SW-256);
   const now = performance.now(); MP.feed = MP.feed.filter(e => now - e.t < 6000);
@@ -4671,8 +4667,8 @@ function hud(){
   if (DISP.fps){ ctx.fillStyle = '#7dffa8'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'right'; ctx.fillText(_fps+' FPS', SW-8, SH-20); ctx.textAlign = 'center'; }
   // top bars
   if (MP.mode !== '1v1') mpHud();
-  if (MP.mode === '1v1') bar(16,16,300,22,player.hp/player.max,'#3aa0ff',PROF.alias ? PROF.alias.toUpperCase()+' ('+ROSTER[player.id].name.toUpperCase()+')' : ROSTER[player.id].name.toUpperCase());
-  if (MP.mode === '1v1') bar(SW-316,16,300,22,enemy.hp/enemy.max,'#ff4d4d',ROSTER[enemy.id].name.toUpperCase());
+  if (MP.mode === '1v1') HB.bar(player,16,16,300,22,'#3aa0ff',PROF.alias ? PROF.alias.toUpperCase()+' ('+ROSTER[player.id].name.toUpperCase()+')' : ROSTER[player.id].name.toUpperCase());
+  if (MP.mode === '1v1') HB.bar(enemy,SW-316,16,300,22,'#ff4d4d',ROSTER[enemy.id].name.toUpperCase());
   [[player,16,'left'],[enemy,SW-16,'right']].forEach(([f,x,al]) => {      // Midoriya gear / Todoroki temperature status
     if (f.id==='todoroki'){
       ctx.textAlign = al; ctx.font = 'bold 11px monospace'; ctx.fillStyle = f.phosT>0 ? '#ffe9a0' : (f.temp||0) > 10 ? '#ff9a7a' : (f.temp||0) < -10 ? '#9fd0ff' : '#ffffff';
@@ -4826,6 +4822,36 @@ function drawAdmin(){                              // projected DPS = est dmg pe
   ctx.fillText('SPREAD '+((Math.max(...totals)-Math.min(...totals))*SHOW).toFixed(1)+'   (TAB to close)', x0+16, y0+h-20);
   ctx.textAlign = 'center';
 }
+// ---------- HEALTH BARS: smooth drain, white chunk that waits then drops, shake + flash + punch, green > yellow > red, sparkles on heals ----------
+// Draw side only: it watches hp and never changes it. The frame keeps the side's colour (you / enemy / team), the fill shows the health. No numbers.
+const HB = (() => {
+  const HOLD = 0.4, now = () => typeof _pnow === 'function' ? _pnow() : performance.now(), cl = (v, a, b) => v < a ? a : v > b ? b : v;
+  const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let st = new Map(); const reset = () => { st = new Map(); };
+  const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t)), rgb = c => 'rgb(' + c + ')';
+  const G = [58, 208, 96], Y = [244, 205, 52], R = [236, 52, 62], DK = [8, 14, 26], WT_ = [255, 255, 255];
+  const tone = p => p > 0.5 ? mix(Y, G, cl((p - 0.5) / 0.22, 0, 1)) : mix(R, Y, cl((p - 0.22) / 0.2, 0, 1));
+  function bar(f, x, y, w, h, side, label, font){
+    const t = now(), p = cl(f.hp / f.max, 0, 1); let s = st.get(f); if (!s || s.id !== f.id){ s = {id: f.id, p, v: p, c: p, wait: 0, k: 0, fl: 0, heal: 0, last: t, P: []}; st.set(f, s); }
+    const dt = cl((t - s.last) / 1000, 0, 0.05); s.last = t; const d = s.p - p;
+    if (d > 0.0005){ if (s.c < s.v) s.c = s.v; s.wait = HOLD; if (d > 0.012){ s.k = Math.max(s.k, cl(0.3 + d * 5, 0, 1)); s.fl = 1; } }                 // a real blow; burn ticks only drain
+    else if (d < -0.002) s.heal = 0.45;
+    s.p = p; s.wait -= dt; s.k = Math.max(0, s.k - dt * 3.6); s.fl = Math.max(0, s.fl - dt * 7); s.heal = Math.max(0, s.heal - dt);
+    s.v += (p - s.v) * (1 - Math.exp(-dt * (p < s.v ? 20 : 7))); if (Math.abs(p - s.v) < 0.001) s.v = p;
+    if (s.c < s.v) s.c = s.v; else if (s.wait <= 0) s.c = Math.max(s.v, s.c - dt * (0.25 + (s.c - s.v) * 5));
+    if (s.heal > 0 && p > s.v + 0.002) for (let i = 0; i < 2; i++) if (s.P.length < 24) s.P.push({x: x + w * s.v, y: y + h * Math.random(), vx: 10 + 40 * Math.random(), vy: -25 + 50 * Math.random(), t: 0, r: 2 + 2.5 * Math.random()});
+    const low = p > 0 && p < 0.25 ? 0.5 + 0.5 * Math.sin(t / 130) : 0, q = calm ? 0 : s.k * s.k, C = tone(s.v), z = 1 + 0.045 * q;
+    ctx.save(); ctx.translate(x + w / 2 + Math.sin(t / 11) * 4.5 * q, y + h / 2 + Math.cos(t / 14) * 3 * q); ctx.scale(z, 1 + 0.16 * q); const X = -w / 2, Yy = -h / 2;
+    ctx.fillStyle = '#070d1c'; ctx.fillRect(X - 4, Yy - 4, w + 8, h + 8); ctx.fillStyle = side; ctx.fillRect(X - 2, Yy - 2, w + 4, h + 4); ctx.fillStyle = low ? rgb(mix(DK, [92, 12, 22], low)) : rgb(DK); ctx.fillRect(X, Yy, w, h);
+    if (s.c > s.v){ ctx.fillStyle = '#ffffff'; ctx.fillRect(X, Yy, w * s.c, h); }
+    const fw = w * s.v; ctx.fillStyle = rgb(mix(C, WT_, 0.75 * s.fl)); ctx.fillRect(X, Yy, fw, h); ctx.fillStyle = 'rgba(255,255,255,.28)'; ctx.fillRect(X, Yy, fw, Math.round(h * 0.28)); ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fillRect(X, Yy + Math.round(h * 0.78), fw, h - Math.round(h * 0.78));
+    ctx.fillStyle = 'rgba(0,0,0,.28)'; for (let i = 1; i < 10; i++) ctx.fillRect(Math.round(X + w * i / 10), Yy, 1, h);
+    ctx.font = font || 'bold 13px monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(5,10,24,.85)'; ctx.strokeText(label, X + 6, 1); ctx.fillStyle = '#fff'; ctx.fillText(label, X + 6, 1);
+    ctx.restore();
+    if (s.P.length){ ctx.save(); for (const o of s.P){ o.t += dt; o.x += o.vx * dt; o.y += o.vy * dt; const u = 1 - o.t / 0.45; if (u <= 0) continue; const r = o.r * u + 0.5; ctx.globalAlpha = u; ctx.fillStyle = '#eafff0'; ctx.beginPath(); ctx.moveTo(o.x, o.y - r * 1.6); ctx.lineTo(o.x + r * 0.45, o.y - r * 0.45); ctx.lineTo(o.x + r * 1.6, o.y); ctx.lineTo(o.x + r * 0.45, o.y + r * 0.45); ctx.lineTo(o.x, o.y + r * 1.6); ctx.lineTo(o.x - r * 0.45, o.y + r * 0.45); ctx.lineTo(o.x - r * 1.6, o.y); ctx.lineTo(o.x - r * 0.45, o.y - r * 0.45); ctx.fill(); } s.P = s.P.filter(o => o.t < 0.45); ctx.restore(); }
+  }
+  return {bar, reset};
+})();
 function bar(x,y,w,h,p,col,label){
   ctx.fillStyle='#0b1530'; ctx.fillRect(x-3,y-3,w+6,h+6);
   ctx.fillStyle='#233'; ctx.fillRect(x,y,w,h);
@@ -9060,7 +9086,7 @@ function startMatch(p, e){
   JW.reset(); NR.reset(); SD.reset(); DJ.reset(); RZ.reset(); PW.reset(); LV.reset(); MG.reset(); VOXN = {};
   bullets.length = zones.length = beams.length = arcs.length = timers.length = fx.length = 0;
   OBST = makeObstacles();
-  moveTarget = null; ended = false; endT = 0; JZ.reset(); SJ.reset(); IC.reset(); CR.reset(); SWP.reset(); WT.reset(); LT.reset(); GUN.reset();
+  moveTarget = null; ended = false; endT = 0; JZ.reset(); SJ.reset(); IC.reset(); CR.reset(); SWP.reset(); HB.reset(); WT.reset(); LT.reset(); GUN.reset();
   if (training && e!=='dummy'){ training = false; bots = botsBeforeTrain; }   // leaving the range
   demo = null;
 }
