@@ -492,7 +492,7 @@ function makeFighter(id, x, y, team){
           dashT:0, dashCd:0, atkCd:0, inv:0, vx:0, vy:0, aim:0,
           ult:0, shield:0, kx:0, ky:0, cd:id==='zenitsu' ? {q:ZQ_CD,w:0,e:0} : {q:0,w:0,e:0},
           stun:0, slowT:0, infT:0, last:null, charge:0, root:0, ch:id==='zenitsu' ? {q:0} : {},
-          vulnT:0, drT:0, howT:-1, fly:null, empT:0,
+          vulnT:0, drT:0, howT:-1, tdT:-1, fly:null, empT:0,
           lunge:null, hino:false, hinoWin:0, wpT:0, wpN:0, threadN:0, threadT:0, threadReady:false, kuCd:0};
 }
 const player = makeFighter('gojo', 200, H/2, 'p');
@@ -1644,7 +1644,7 @@ function startAA(f, tg, free){                       // begin an auto attack: st
   if (f.id==='levi' && (f.lvQ || f.lvR)) return false;   // ODM flight: no autos
   if (f.id==='megumi' && MG.busy(f)) return false;   // hand sign / toad pull / fluff: no autos
   if (f.id==='naruto' && f.nrR > 0){ if (f.atkCd>0 || f.chan || f.stun>0 || f.hp<=0 || f.dashT>0 || !inAAR(f, tg)) return false; f.aim = Math.atan2(tg.y-f.y, tg.x-f.x); NR.slam(f); f.atkCd = autoCd(f); return true; }
-  if (f.aaW || f.chan || f.fly || f.lunge || f.stun>0 || f.hp<=0 || f.atkCd>0 || f.howT>=0 || f.dashT>0) return false;
+  if (f.aaW || f.chan || f.fly || f.lunge || f.stun>0 || f.hp<=0 || f.atkCd>0 || f.howT>=0 || tdOn(f) || f.dashT>0) return false;
   if (!free && !inAAR(f, tg)){ if (shrineOf(f)) free = true; else return false; }   // trapped in a shrine: swing at the wall
   if (!free) f.aim = Math.atan2(tg.y-f.y, tg.x-f.x);
   const wind = ((f.id==='midoriya' && f.aaChain===1) ? AA_WIND*0.5 : AA_WIND) / (((f.id==='reze' && f.rzQ>0) || (f.id==='levi' && f.lvAS>0)) ? 1.4 : 1);
@@ -1700,6 +1700,7 @@ function castSkill(f, key, ang){                     // any ability cancels an a
 function aimReady(f, k){
   const sk = SKILLS[f.id] && SKILLS[f.id][k]; if (!sk) return false;
   if (f.id==='naruto' && NR.locked(f, k)) return false;
+  if (tdOn(f)) return k==='r';
   if (f.stun>0 || f.silT>0 || f.chan || f.lunge || f.fly) return false;
   if (f.id==='megumi') return MG.ready(f, k);
   if (f.id==='levi'){ if ((k==='q' && f.lvQ) || (k==='r' && f.lvR)) return true; if (k==='q' || k==='r') return f.cd[k]<=0 && LV.odm(f)>=1; }
@@ -1725,7 +1726,7 @@ function aimInput(f){
   for (const k of ['q','w','e','r']){
     if (k==='q' && f.id==='zenitsu'){ zenQInput(f); continue; }   // Zenitsu Q already charges on hold and dashes on release
     const down = !!keys[KB[k]];
-    if (down){ if (!hl[k]){ hl[k] = true; if (!f.aimK && !f.chan) f.aimK = k; } }
+    if (down){ if (!hl[k]){ hl[k] = true; if (tdOn(f)){ if (k==='r') castSkill(f, 'r', f.aim); } else if (!f.aimK && !f.chan) f.aimK = k; } }   // igniting is instant, no indicator
     else if (hl[k]){ hl[k] = false; if (f.aimK === k){ f.aimK = null; releaseCast(f, k); } }
   }
   if (f.aimK && (!keys[KB[f.aimK]] || f.stun>0 || f.hp<=0)) f.aimK = null;
@@ -1760,7 +1761,7 @@ function aimSpec(f, k){
     if (k==='q') return [{t:'line', range:ICE_LEN, w:44, col:'#9fe8ff'}];
     if (k==='w') return [{t:'lanes', range:440, half:50*P/180, n:5, step:SPIDER_STEP, col:'#ff6a00'}];
     if (k==='e') return [{t:'cone', range:VORTEX_R, half:VORTEX_HALF, col: f.lastElem==='ice' ? '#9fe8ff' : '#ff7a2a'}];
-    return [{t:'cone', range:FF_R, half:FF_HALF, adv:f.r, col:'#bfefff'}];
+    return [{t:'self', r:TD_R, col:'#bfefff'}];
   }
   if (id==='zenitsu'){
     if (k==='q'){ const c = Math.min(1, f.zHold||0); return [{t:'dash', range:ZQ_MIN + (ZQ_MAX-ZQ_MIN)*c, w:34, col:'#ffd93d', charge:c}]; }   // the lane grows as he charges
@@ -1976,7 +1977,7 @@ function shoot(f, ang){
 // ---------- ULT CHARGE: starts at 0. Steady passive charge for both; losing the fight charges faster; damage taken charges fast.
 // Nothing charges while the ult is ready (full) or active, so the next one only builds after the last was used.
 const ULT_BASE = 0.7, ULT_CATCH = 1.5, ULT_TAKEN = 1.2, ULT_DEALT = 0.3, DJ_ULT = 1.1;   // DJ_ULT: Denji's ult charges 10% faster
-const ultBusy = f => !!(f.hino || f.ofaT>0 || f.howT>=0 || f.fly || f.sdR || f.pwR);
+const ultBusy = f => !!(f.hino || f.ofaT>0 || f.howT>=0 || tdOn(f) || f.fly || f.sdR || f.pwR);
 function ultTick(f, dt){
   if (training || f.hp<=0 || f.ult>=100 || ultBusy(f)) return;
   const o = foe(f), behind = Math.max(0, Math.min(1, o.hp/o.max - f.hp/f.max));   // how far behind in HP
@@ -2162,7 +2163,7 @@ const SJ = (() => {
     for (const s of DJ.J.shots) cb(s, s.x, s.y, 26, 24, PAL.denji, Math.atan2(s.vy, s.vx));
     for (const c of MG.J.cuts) cb(c, c.x, c.y, 22, 20, PAL.megumi, c.a);
     for (const m of MG.J.sums) if (m.sid === 'ox' && m.i === 1) cb(m, m.x, m.y, 18, 22, PAL.megumi, Math.atan2(m.move.dy, m.move.dx));
-    for (const z of zones){ if (z.kind === 'todocone' && z.front < z.r) cb(z, z.x + Math.cos(z.a) * z.front, z.y + Math.sin(z.a) * z.front, 24, 14, z.elem === 'fire' ? X.fire : X.ice, z.a, z.elem === 'fire'); }
+    for (const z of zones){ if (z.kind === 'todocone' && z.front < z.r && !BX.over(z)) cb(z, z.x + Math.cos(z.a) * z.front, z.y + Math.sin(z.a) * z.front, 24, 14, z.elem === 'fire' ? X.fire : X.ice, z.a, z.elem === 'fire'); }
     for (const s of JW.sol) if (s.go && s.spd > 800 && !s.dis) cb(s.go, s.x, s.y, 24, 14, PAL.jinwoo, Math.atan2(s.go.y - s.y, s.go.x - s.x));
   }
   // ---- everything that drops or slams down this frame: [key, x, y, radius, progress 0..1, palette, body height or -1] ----
@@ -2714,6 +2715,233 @@ const WT = (() => {
   }
   return {frame, under, draw, depth, whirl, wheel, reset, get n(){ return P.length; }};
 })();
+// ---------- BAKUGO: Howitzer tornado. A twisting fire funnel: cloud noise climbs it at a steady speed, the foot stays pinned, only the tips flicker. Drops from the sky, splashes on the floor, tears apart when he launches ----------
+// Draw side only: size, slow, charge time and damage are untouched.
+const HT = (() => {
+  const TAU = Math.PI * 2, N = 64, PX = 2, now = () => typeof _pnow === 'function' ? _pnow() : performance.now();
+  const cl = (v, a, b) => v < a ? a : v > b ? b : v, sm = u => { u = cl(u, 0, 1); return u * u * (3 - 2 * u); }, out = u => 1 - Math.pow(1 - cl(u, 0, 1), 2.6), hash = k => { const s = Math.sin(k * 57.3 + 1.7) * 43758.5453; return s - Math.floor(s); };
+  const PAL = [[110, 18, 6], [190, 40, 8], [240, 78, 12], [255, 116, 18], [255, 158, 30], [255, 204, 62], [255, 240, 150], [255, 253, 228]];
+  // two octaves of soft clouds that tile in both directions, stretched to 0..1
+  const TEX = (() => { const o = new Float32Array(N * N), g = (x, y, p, s) => hash(((x % p) + p) % p * 7.13 + ((y % p) + p) % p * 91.7 + s); let lo = 9, hi = -9;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){ let v = 0; for (const [p, a, s] of [[8, 0.68, 3], [16, 0.32, 41]]){ const u = x / N * p, w = y / N * p, i = Math.floor(u), j = Math.floor(w), fx = sm(u - i), fy = sm(w - j); v += a * ((g(i, j, p, s) * (1 - fx) + g(i + 1, j, p, s) * fx) * (1 - fy) + (g(i, j + 1, p, s) * (1 - fx) + g(i + 1, j + 1, p, s) * fx) * fy); } o[y * N + x] = v; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    for (let i = 0; i < o.length; i++) o[i] = (o[i] - lo) / (hi - lo); return o; })();
+  const tex = (x, y) => { x *= N; y *= N; const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, a = i & 63, b = (i + 1) & 63, c = (j & 63) * N, d = ((j + 1) & 63) * N; return (TEX[c + a] * (1 - fx) + TEX[c + b] * fx) * (1 - fy) + (TEX[d + a] * (1 - fx) + TEX[d + b] * fx) * fy; };
+  const bufs = {}; function buf(k, w, h){ let b = bufs[k]; if (!b || b.w !== w || b.h !== h){ const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); b = bufs[k] = {c, g, w, h, im: g.createImageData(w, h)}; } b.im.data.fill(0); return b; }
+  const put = (d, i, heat, al) => { const q = PAL[cl(Math.floor(heat * 8), 0, 7)]; d[i] = q[0]; d[i + 1] = q[1]; d[i + 2] = q[2]; d[i + 3] = al * 255; };
+  // t = time since it began, c = charge 0..1, k = how far torn apart 0..1
+  const size = (c, k) => ({H: 172 + 40 * c, W: (62 + 18 * c) * (1 - 0.45 * k)});
+  function funnel(t, c, k, front){
+    const {H, W} = size(c, k), bw = 116, bh = 112, B = buf(front ? 'f' : 'b', bw, bh), d = B.im.data, rows = Math.min(bh, Math.ceil(H / PX)), form = t < 0.3 ? out(t / 0.3) * 1.12 : 9, spin = t * (1.5 + 0.5 * c), rise = t * 1.15;
+    for (let r = 0; r < rows; r++){
+      const v = (r + 0.5) / rows, pin = sm(v / 0.3), y = bh - 1 - r, cx = bw / 2 + (4 + 5 * c) * pin * (Math.sin(t * 4.2 - v * 5.2) + 0.5 * Math.sin(t * 6.7 - v * 9 + 1.3)) * (0.5 + v * 0.7);
+      const base = W / PX * (0.25 + 0.13 * v + 0.68 * Math.pow(v, 2.1)) * (1 + 0.5 * Math.pow(1 - sm(v / 0.14), 2)), top = sm((v - 0.7) / 0.3), born = 1 - v > form ? 1 : sm((1 - v - form + 0.22) / 0.22), tear = k ? Math.pow(k, 1.3) * 1.15 * (0.7 + 0.5 * Math.exp(-Math.pow((v - 0.34) / 0.2, 2))) : 0;
+      for (let sh = front ? 1 : 0; sh < 2; sh++){                                    // 0 = the body, 1 = loose ribbons flying round it
+        const wide = sh ? 1.34 : 1, jl = (tex(0.13 + sh * 0.4, v * 0.8 - rise) - 0.5) * 0.62 * pin, jr = (tex(0.61 + sh * 0.3, v * 0.8 - rise) - 0.5) * 0.62 * pin, wl = base * (wide + jl), wr = base * (wide + jr), x0 = Math.max(0, Math.floor(cx - wl)), x1 = Math.min(bw - 1, Math.ceil(cx + wr));
+        for (let x = x0; x <= x1; x++){ const q = x + 0.5 - cx, u = q < 0 ? q / wl : q / wr; if (u <= -1 || u >= 1) continue; const au = Math.abs(u), a = Math.asin(u) / TAU, i = (y * bw + x) * 4;
+          if (!sh){ if (r < wl * 0.55 * (1 - Math.sqrt(1 - u * u))) continue; const s = tex(a * 1.9 + v * 0.9 - spin * 0.5, v * 0.55 - a * 0.5 - rise * 0.55), s2 = tex(a * 3 + v * 1.7 - spin, v * 0.9 - rise + 0.37);
+            const cut = Math.max(0.62 * sm((au - 0.55) / 0.45), 0.9 * top, 1.05 * born, tear, 0.72 * (1 - sm(r / 5))); if (s * 0.6 + s2 * 0.4 < cut) continue;
+            const lip = cut > 0.05 && s * 0.6 + s2 * 0.4 < cut + 0.07 ? 0.2 : 0, streak = s2 > 0.66 ? 0.2 : 0, hole = s < 0.24 ? -0.17 : 0;
+            put(d, i, 0.3 + 0.26 * s + 0.2 * au * au * (1 - v * 0.4) + 0.24 * (1 - sm(v / 0.45)) - 0.12 * v + 0.12 * c + streak + lip + hole, (0.96 - 0.55 * top) * (1 - 0.4 * tear)); }
+          else { const a2 = front ? a : 0.5 - a, s = tex(a2 * 1.05 + v * 0.95 - spin * 0.62, v * 0.42 - a2 * 0.35 - rise * 0.3 + 0.7), cut = Math.max((front ? 0.66 : 0.6) + 0.1 * au, 0.98 * top, 1.05 * born, 0.6 + tear * 0.6, front ? 0.98 * (1 - sm(v / 0.07)) : 0); if (s < cut) continue;
+            const h = Math.min(0.86, 0.55 + (s - cut) * 1.4 + 0.08 * c) - 0.24 * sm((v - 0.55) / 0.45); put(d, i, front ? h : h - 0.12, (front ? 0.95 : 0.9) * (1 - 0.6 * top)); } } } }
+    B.g.putImageData(B.im, 0, 0); return B; }
+  // fire running out over the floor in a swirl
+  function pool(t, c, k){ const R = 46 + 10 * c, bw = 112, bh = 96, B = buf('p', bw, bh), d = B.im.data, g = out((t - 0.16) / 0.25); if (g <= 0) return null; const Rm = R * g;
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++){ const dx = x + 0.5 - bw / 2, dy = (y + 0.5 - bh / 2) / TILT, r = Math.hypot(dx, dy) / Rm; if (r >= 1) continue; const a = Math.atan2(dy, dx) / TAU, w = a * 2 + 0.62 * Math.log(r + 0.12) - t * 0.95, s = tex(w * 0.5, r * 0.5 - t * 0.75) * 0.6 + tex(a * 3 + r * 0.8 - t * 1.3, r * 0.9 - t * 0.6 + 0.4) * 0.4, cut = 0.2 + 0.62 * Math.pow(r, 0.8) + k * 0.7; if (s < cut) continue;
+      put(d, (y * bw + x) * 4, 0.24 + 0.36 * (1 - r) * (1 - r) + (s - cut) * 0.42 + (s < cut + 0.05 ? 0.16 : 0) + 0.05 * c, 0.92 * (1 - 0.5 * sm((r - 0.6) / 0.4))); }
+    B.g.putImageData(B.im, 0, 0); return B; }
+  // scraps of flame thrown off the foot: a torn blade with a hot heart
+  function scraps(g, x, y, S, t, c, k, front){ const m = 13; for (let i = 0; i < m; i++){ const T = 0.5 + 0.3 * hash(i), q = (t - 0.2) / T + hash(i + 40), n = Math.floor(q), u = q - n; if (t < 0.2 || (k && u < k * 0.9)) continue; const s = i * 13 + n * 7, a = hash(s) * TAU + u * 1.5, sn = Math.sin(a); if ((sn >= 0) !== front) continue;
+      const r = (20 + (58 + 26 * c) * out(u) * (0.55 + 0.45 * hash(s + 3))) * S, px = x + Math.cos(a) * r, py = y + sn * r * TILT - Math.sin(u * Math.PI) * 26 * hash(s + 5) * S, z = (5 + 9 * hash(s + 7)) * S * (1 - sm((u - 0.35) / 0.65)) * sm(u / 0.12); if (z < 0.6) continue;
+      const da = a + 1.15; g.save(); g.translate(px, py); g.rotate(Math.atan2(Math.sin(da) * TILT, Math.cos(da)) + 0.5 * Math.sin(t * 9 + i));
+      for (const [f, col] of [[1, '#ff7412'], [0.62, '#ffc23c'], [0.28, '#fff3b0']]){ const w = z * f, h1 = 0.7 + 0.5 * hash(s + 9), h2 = 0.5 + 0.6 * hash(s + 11); g.fillStyle = col; g.beginPath(); g.moveTo(-w * 1.7, w * 0.2); g.quadraticCurveTo(-w * 0.4, -w * h1, w * 0.3, -w * 0.45); g.lineTo(w * 0.7, -w * h2 * 1.3); g.quadraticCurveTo(w * 0.8, -w * 0.2, w * 1.5, w * 0.1); g.quadraticCurveTo(w * 0.5, w * 0.25, w * 0.35, w * 0.8 * h2); g.quadraticCurveTo(-w * 0.3, w * 0.35, -w * 1.7, w * 0.2); g.fill(); } g.restore(); } }
+  // thin hoops of fire whipping round the foot, pointed at both ends
+  function hoops(g, x, y, S, t, c, k, front){ g.fillStyle = '#ffd050'; for (let i = 0; i < 4; i++){ const T = 0.62, q = (t - 0.22) / T + i / 4, n = Math.floor(q), u = q - n; if (t < 0.22 || (k && u < k)) continue; const s = i * 5 + n * 3, r = (34 + (54 + 20 * c) * u) * S, a0 = hash(s) * TAU + t * 5.5, L = 1.7 + 1.5 * hash(s + 2), w = 2.6 * S * Math.sin(Math.PI * u), M = 18, P = []; g.globalAlpha = 0.9 * (1 - u * 0.5);
+      let run = []; const flush = () => { if (run.length > 1){ g.beginPath(); run.forEach((p, j) => j ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); for (let j = run.length - 1; j >= 0; j--) g.lineTo(run[j][2], run[j][3]); g.fill(); } run = []; };
+      for (let j = 0; j <= M; j++){ const m = j / M, a = a0 + L * m, h = w * Math.sin(Math.PI * m), sn = Math.sin(a), rr = r * (1 + 0.05 * Math.sin(a * 3 + i)); if ((sn >= 0) !== front){ flush(); continue; } run.push([x + Math.cos(a) * (rr + h), y + sn * (rr + h) * TILT, x + Math.cos(a) * (rr - h), y + sn * (rr - h) * TILT]); } flush(); } g.globalAlpha = 1; }
+  function glow(g, x, y, r, rgb, al, sq){ if (al <= 0 || r <= 0) return; g.save(); g.translate(x, y); g.scale(1, sq || 1); const q = g.createRadialGradient(0, 0, 0, 0, 0, r); q.addColorStop(0, `rgba(${rgb},${al})`); q.addColorStop(0.45, `rgba(${rgb},${al * 0.42})`); q.addColorStop(1, `rgba(${rgb},0)`); g.fillStyle = q; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill(); g.restore(); }
+  // layer: 'floor' | 'back' | 'front'. S = scale (1 in a match, smaller on the character page)
+  function paint(g, x, y, t, c, k, S, layer){ if (t < 0) return; g.save(); g.imageSmoothingEnabled = S !== 1; x = Math.round(x); y = Math.round(y); const on = sm((t - 0.1) / 0.2) * (1 - k), fl = 0.9 + 0.1 * Math.sin(t * 31) * Math.sin(t * 17), P = PX * S;
+    if (layer === 'floor'){ g.globalCompositeOperation = 'lighter'; glow(g, x, y, (118 + 24 * c) * S, '255,120,20', 0.3 * on * fl, TILT); g.globalCompositeOperation = 'source-over'; const b = pool(t, c, k); if (b) g.drawImage(b.c, x - b.w * P / 2, y - b.h * P / 2, b.w * P, b.h * P); hoops(g, x, y, S, t, c, k, false); scraps(g, x, y, S, t, c, k, false); }
+    else { const b = funnel(t, c, k, layer === 'front'), lift = k * 34 * S; if (layer === 'back'){ g.globalCompositeOperation = 'lighter'; const H = size(c, k).H * S; glow(g, x, y - H * 0.5, H * 0.62, '255,96,16', 0.34 * on * fl); g.globalCompositeOperation = 'source-over'; }
+      g.drawImage(b.c, x - b.w * P / 2, y + 6 * S - b.h * P - lift, b.w * P, b.h * P);
+      if (layer === 'front'){ hoops(g, x, y, S, t, c, k, true); scraps(g, x, y, S, t, c, k, true); const f = 1 - Math.abs(t - 0.27) / 0.13; if (f > 0){ g.globalCompositeOperation = 'lighter'; glow(g, x, y - 6 * S, 78 * S * (0.6 + 0.4 * f), '255,210,110', 0.85 * sm(f), 0.7); } } }
+    g.restore(); }
+  // ---- match side: one per Bakugo, plus the ones he left behind ----
+  const DIE = 0.75; let live = new Map(), dead = [], last = 0;
+  function depth(item, SX, SY, off){ const n = now(), dt = cl((n - last) / 1000, 0, 0.05); last = n;
+    for (const [f, s] of live) if (!(f.howT >= 0) || f.hp <= 0 || !fighters.includes(f)){ live.delete(f); if (fighters.includes(f)) dead.push({x: s.x, y: s.y, t: s.t, c: s.c, k: 0}); }
+    for (const f of fighters) if (f.id === 'bakugo' && f.howT >= 0 && f.hp > 0) live.set(f, {x: f.x, y: f.y, t: f.howT, c: Math.min(1, f.howT / HOW_MAX)});
+    for (const o of dead){ o.t += dt; o.k += dt / DIE; } dead = dead.filter(o => o.k < 1);
+    const go = (o, k) => { const p = l => () => { const [e, m] = off(); paint(ctx, SX(o.x) + e, SY(o.y) + m, o.t, o.c, k, 1, l); }; item(-1e5, p('floor')); item(o.y - 1, p('back')); item(o.y + 1.5, p('front')); };
+    for (const o of dead) go(o, o.k); for (const o of live.values()) go(o, 0); }
+  return {depth, paint, tex, buf, glow, get n(){ return live.size + dead.length; }};
+})();
+// ---------- FIRE BLASTS: Bakugo's explosions (a white-hot teardrop out of the palm, torn and smoking at the far end), small fire comets with a star-shaped hit (Todoroki's fire auto, Sukuna's Divine Flames) ----------
+// Draw side only: speed, range and damage are untouched. Uses the noise from HT.
+const BX = (() => {
+  const TAU = Math.PI * 2, PX = 2, {tex, buf, glow} = HT, now = () => typeof _pnow === 'function' ? _pnow() : performance.now();
+  const cl = (v, a, b) => v < a ? a : v > b ? b : v, sm = u => { u = cl(u, 0, 1); return u * u * (3 - 2 * u); }, out = u => 1 - Math.pow(1 - cl(u, 0, 1), 2.6), hash = k => { const s = Math.sin(k * 57.3 + 1.7) * 43758.5453; return s - Math.floor(s); };
+  const FIRE = {p: [[52, 12, 10], [128, 26, 10], [206, 52, 10], [248, 96, 16], [255, 146, 28], [255, 196, 62], [255, 236, 156], [255, 252, 232]], g: '255,120,24', h: '255,214,130', s: ['#ff7a16', '#ffd050', '#fffbe6'], tr: '214,40,20'};
+  const TEAL = {p: [[6, 40, 44], [10, 84, 88], [18, 138, 132], [38, 184, 168], [86, 224, 200], [150, 246, 222], [206, 255, 240], [244, 255, 252]], g: '60,220,196', h: '190,255,238', s: ['#1fb09c', '#9ffbe4', '#ffffff'], tr: '30,170,160'};
+  const RED = ['#5c2a1e', '#7d3b28', '#3a211c'];
+  function put(d, i, h, al, P){ const q = P.p[cl(Math.floor(h * 8), 0, 7)]; d[i] = q[0]; d[i + 1] = q[1]; d[i + 2] = q[2]; d[i + 3] = al * 255; }
+  // run fn(px, py) over a chunky-pixel square of half-size R round x, y
+  function field(g, key, x, y, R, S, fn){ const n = Math.ceil(R / PX) * 2, B = buf(key + n, n, n), d = B.im.data; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) fn((i + 0.5 - n / 2) * PX, (j + 0.5 - n / 2) * PX, d, (j * n + i) * 4); B.g.putImageData(B.im, 0, 0); g.imageSmoothingEnabled = S !== 1; g.drawImage(B.c, Math.round(x - n * PX * S / 2), Math.round(y - n * PX * S / 2), n * PX * S, n * PX * S); }
+  // a spiky flash, every spike its own length
+  function star(g, x, y, R, al, s, n, P, sq){ if (al <= 0 || R < 1) return; g.save(); g.translate(x, y); g.scale(1, sq || 1); g.globalAlpha = al; P.s.forEach((c, L) => { const k = [1, 0.74, 0.46][L]; g.fillStyle = c; g.beginPath(); for (let i = 0; i < n * 2; i++){ const a = (i + 0.5 * (hash(s + i) - 0.5)) / (n * 2) * TAU + s, r = R * k * (i % 2 ? 0.26 + 0.08 * hash(s + i * 3) : 0.5 + 0.5 * hash(s + i * 7)); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.fill(); }); g.restore(); }
+  // teardrop blast: tip at x, y, opening along ang
+  function blast(g, x, y, ang, L, W, t, life, s, S, P){ const k = t / life; if (k >= 1 || k < 0) return; const gr = 0.35 + 0.65 * out(t / 0.075), Lg = L * gr, Wg = W * (0.5 + 0.5 * out(t / 0.06)) * (1 - 0.25 * sm((k - 0.4) / 0.6)), c = Math.cos(ang), sn = Math.sin(ang), s0 = 0.8 * sm((k - 0.3) / 0.7) - 0.02, cool = sm((k - 0.2) / 0.8), mx = x + c * L * 0.52 * S, my = y + sn * L * 0.52 * S, R = L * 0.6 + W * 0.5, fr = out(k) * 0.16 * L;
+    g.save(); g.globalCompositeOperation = 'lighter'; glow(g, mx, my, L * 1.05 * S, P.g, 0.5 * (1 - cool)); g.globalCompositeOperation = 'source-over';
+    field(g, 'bl', mx, my, R, S, (qx, qy, d, i) => { const lx = qx * c + qy * sn + L * 0.52 - fr * cool, ly = -qx * sn + qy * c, q = lx / Lg; if (q <= 0 || q > 1.1) return;
+      if (q > 0.7 + 0.42 * tex(ly / W * 0.3 + s, q * 0.12 - t * 1.4)) return;                                        // the far end is tongues of flame, never a straight edge
+      const pr = 2.28 * Math.pow(q, 0.82) * Math.max(0.12, 1 - q * 0.62), sd = ly < 0 ? 0 : 0.5, w = Wg * pr * (1 + (tex(q * 0.7 - t * 2.4 + s, sd + s * 0.3) - 0.5) * 0.7 * q), u = Math.abs(ly) / w; if (u >= 1) return;
+      const n = tex(q * 0.42 - t * 1.6 + s, ly / W * 0.2 + s * 0.7) * 0.65 + tex(q * 0.9 - t * 2.8, ly / W * 0.45 + s) * 0.35, cut = Math.max(0.6 * sm((q - 0.7) / 0.4), q < s0 + 0.22 ? sm((s0 + 0.22 - q) / 0.22) : 0, 0.92 * cool * (0.6 + 0.4 * q), 0.5 * sm((u - 0.7) / 0.3) * q); if (n < cut) return;
+      const hole = k > 0.08 && tex(q * 0.5 - t * 1.9 + s * 2, ly / W * 0.24 + 0.2) < 0.13 + 0.12 * cool && q > 0.2 && u < 0.72; put(d, i, hole ? 0.05 + 0.2 * n : 1.12 - 0.42 * q * q - 0.62 * cool + (n - 0.5) * 0.5 - (n < cut + 0.06 && cut > 0.05 ? 0.2 : 0) - 0.12 * u * u, 1, P); });
+    if (t < 0.1){ star(g, x, y, W * 0.95 * S, 1 - t / 0.1, s, 8, P); }
+    g.restore(); }
+  // ball of fire that eats itself from the inside while it climbs
+  function ball(g, x, y, R, t, life, s, S, P, flat){ const k = t / life; if (k >= 1 || k < 0) return; const r = R * (0.5 + 0.5 * out(k / 0.3)), up = 10 * k * R / 30, cool = sm((k - 0.08) / 0.92); field(g, 'ba', x, y - up * S, R * 1.35, S, (qx, qy, d, i) => { const yy = qy / (flat || 1), a = Math.atan2(yy, qx) / TAU, h = Math.hypot(qx, yy), n = tex(a + s, h / R * 0.35 - t * 1.3) * 0.5 + tex(qx / R * 0.45 + s, yy / R * 0.45 + t * 1.5) * 0.5, q = h / (r * (0.72 + 0.62 * (tex(a + s, 0.3 + t * 0.7) - 0.15))); if (q >= 1 || n < Math.max(cool * 1.02 - 0.06, 0.4 * sm((q - 0.7) / 0.3))) return; put(d, i, 1.08 - 0.45 * q * q - 0.62 * cool + (n - 0.5) * 0.45, 1, P); }); }
+  function hitFx(g, x, y, R, t, s, S, P){ const L = 0.42; g.save(); g.globalCompositeOperation = 'lighter'; glow(g, x, y, R * 2.3 * S, P.g, 0.6 * (1 - t / L)); g.globalCompositeOperation = 'source-over'; if (t > 0.03) ball(g, x, y, R, t - 0.03, L - 0.03, s, S, P); star(g, x, y, R * (1.05 + 2.2 * t) * S, 1 - sm((t - 0.05) / 0.1), s, 9, P); g.restore(); }
+  // small comet: round white-hot head, wavy torn tail
+  function comet(g, x, y, ang, R, t, s, S, P, al){ const c = Math.cos(ang), sn = Math.sin(ang), T = R * 5.6; g.save(); g.globalCompositeOperation = 'lighter'; glow(g, x, y, R * 4.2 * S, P.g, 0.5 * al); g.globalCompositeOperation = 'source-over'; g.globalAlpha = al;
+    field(g, 'co', x - c * T * 0.42 * S, y - sn * T * 0.42 * S, T * 0.62, S, (qx, qy, d, i) => { const lx = qx * c + qy * sn - T * 0.42, ly = -qx * sn + qy * c, q = -lx / T, m = q < 0 ? q * T / R : q; if (q > 1 || m < -1) return; const bend = q > 0 ? Math.sin(q * 7 - t * 22 + s) * R * 0.6 * q : 0, w = q < 0 ? R * Math.sqrt(1 - m * m) : R * Math.pow(1 - q, 0.75) * (1 + (tex(q * 1.1 - t * 3.4 + s, ly < bend ? 0.2 : 0.7) - 0.5) * 1.5 * sm(q * 4)), u = Math.abs(ly - bend) / w; if (!(u < 1)) return; const n = tex(q * 0.9 - t * 3 + s, (ly - bend) / R * 0.16 + s); if (n < 0.9 * sm((q - 0.35) / 0.65)) return; put(d, i, 1.12 - 0.95 * Math.pow(Math.max(0, q), 0.7) - 0.3 * u * u + (n - 0.5) * 0.25, 1, P); });
+    g.restore(); }
+  function wake(g, p, w, P, al){ if (p.length < 2) return; g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = 'round'; for (let i = 1; i < p.length; i++){ const u = i / (p.length - 1); g.globalAlpha = 0.5 * al * u * u; g.strokeStyle = `rgb(${P.tr})`; g.lineWidth = w * (0.3 + 0.7 * u); g.beginPath(); g.moveTo(p[i - 1][0], p[i - 1][1]); g.lineTo(p[i][0], p[i][1]); g.stroke(); } g.restore(); }        // thin red line of heat left behind it
+  // the big explosion, in layers: flash, spikes, glow, broken shock wave, fireball of rolling puffs, burning streaks, light on the floor (sparks and stones are particles, see land)
+  const BL = 1.05, needle = (g, x0, y0, x1, y1, w) => { const a = Math.atan2(y1 - y0, x1 - x0), c = -Math.sin(a) * w, s = Math.cos(a) * w, mx = x0 + (x1 - x0) * 0.68, my = y0 + (y1 - y0) * 0.68; g.beginPath(); g.moveTo(x0, y0); g.lineTo(mx + c, my + s); g.lineTo(x1, y1); g.lineTo(mx - c, my - s); g.fill(); };
+  // rolling puffs: white-hot in the middle, dark red skins with a burning edge round every puff, then the skins tear into ribbons from the outside in
+  const puffs = s => { const L = []; for (let i = 0; i < 17; i++){ const q = i < 7 ? 0 : 1, a = q ? Math.PI * (1.08 - 1.16 * (i - 7 + 0.5 * hash(s + i)) / 9.4) : hash(s + i) * TAU, d = q ? 0.6 + 0.2 * hash(s + i * 3) : 0.36 * hash(s + i * 3); L.push({x: Math.cos(a) * d * 1.12, y: -Math.sin(a) * d * 0.78 - 0.16, r: (q ? 0.21 : 0.33) + 0.13 * hash(s + i * 5), z: hash(s + i * 7) * 0.35 + (q ? 0 : 0.2), d}); } return L; };
+  function fireball(g, x, y, R, t, life, s, S, P){ const k = t / life; if (k >= 1 || k < 0) return; const L = puffs(s), gr = 0.42 + 0.58 * out(k / 0.2) + 0.1 * k, hot = 1.25 - 0.62 * sm((k - 0.02) / 0.4) - 0.5 * sm((k - 0.4) / 0.6), tear = sm((k - 0.27) / 0.73), up = R * 0.16 * k; for (const p of L){ p.X = p.x * R * gr; p.Y = p.y * R * gr - up; p.R = p.r * R * (0.6 + 0.4 * out(k / 0.25)) * (1 + 0.14 * k); }
+    field(g, 'fb', x, y - R * 0.28 * S, R * 1.3, S, (qx, qy, d, i) => { const py = qy - R * 0.28, nx = tex(qx / R * 0.8 + s, py / R * 0.8 + t * 0.5) - 0.5, ny = tex(qx / R * 0.8 + 0.5, py / R * 0.8 - t * 0.6 + s) - 0.5; let bz = -9, b2 = -9, be = 0; for (const p of L){ const dx = (qx - p.X) / p.R + nx * 0.7, dy = (py - p.Y) / p.R + ny * 0.7, q = dx * dx + dy * dy; if (q >= 1) continue; const z = p.z + Math.sqrt(1 - q) * p.r * 2; if (z > bz){ b2 = bz; bz = z; be = Math.sqrt(q); } else if (z > b2) b2 = z; } if (bz < -8) return;
+      const D = Math.hypot(qx / R, (py + R * 0.04) / R / 0.8), n = tex(qx / R * 0.55 + s * 2, py / R * 0.55 + t * 0.35) * 0.6 + tex(qx / R * 1.3, py / R * 1.3 + s) * 0.4, cut = tear * (0.62 + 0.5 * D); if (n < cut) return;
+      const h = hot * 1.05 - D * (0.72 + 0.35 * k) + (n - 0.5) * 0.55; let v; if (h > 0.34) v = 0.97; else if (h > 0.22) v = 0.8; else if (h > 0.14) v = 0.66; else { v = 0.36 - 0.13 * be - 0.17 * k + (n > 0.6 ? 0.06 : 0) + (py < 0 ? 0 : 0.05); const cr = bz - b2; if (cr < 0.05 || be > 0.9) v = 0.84 - 0.42 * k; else if (cr < 0.1 || be > 0.82) v = 0.58 - 0.2 * k; } if (cut > 0.04 && n < cut + 0.045) v = Math.max(v, 0.7 - 0.45 * k); put(d, i, v, 1, P); }); }
+  function shock(g, x, y, r, sq, u, s, S, P, w){ if (u <= 0 || u >= 1) return; const q = r * (0.45 + 0.62 * out(u)), al = 1 - sm((u - 0.45) / 0.55); for (const [k, c, A] of [[2.6, P.s[0], 0.3], [1, P.s[2], 1]]){ g.globalAlpha = al * A; g.fillStyle = c; for (let i = 0; i < 9; i++){ const a0 = (i + 0.7 * hash(s + i)) / 9 * TAU + u * 0.25, len = 0.28 + 0.42 * hash(s + i * 3), rr_ = q * (0.95 + 0.09 * hash(s + i * 5)), W = w * k * S * (0.6 + 0.8 * hash(s + i * 7)) * (1 - 0.6 * u); g.beginPath(); for (let j = 0; j <= 9; j++){ const a = a0 + len * j / 9, h = W * Math.sin(Math.PI * Math.pow(j / 9, 0.6)); g.lineTo(x + Math.cos(a) * (rr_ + h), y + Math.sin(a) * (rr_ + h) * sq); } for (let j = 9; j >= 0; j--){ const a = a0 + len * j / 9; g.lineTo(x + Math.cos(a) * rr_, y + Math.sin(a) * rr_ * sq); } g.fill(); } } g.globalAlpha = 1; }
+  // chunks thrown clear: a burning head, a red tail that turns to smoke and hangs in the air
+  function streaks(g, x, y, r, t, s, S, P){ for (let i = 0; i < 7; i++){ const a = -Math.PI * (0.1 + 0.8 * (i + 0.8 * hash(s + i * 3)) / 7), V = r * (2.5 + 1.2 * hash(s + i * 5)), at_ = q => { const m = V * (1 - Math.exp(-3.2 * q)) / 2.1; return [x + Math.cos(a) * m, y - r * 0.15 + Math.sin(a) * m + r * 0.75 * q * q]; }, al = 1 - sm((t - 0.62) / 0.4), w = (2.6 + 2 * hash(s + i * 7)) * S; if (t < 0.03 || al <= 0) continue; const M = 11; for (let j = 0; j < M; j++){ const q0 = t * j / M, q1 = t * (j + 1) / M, u = (j + 1) / M, p0 = at_(q0), p1 = at_(q1), late = cl(t * 1.5, 0, 1); g.globalAlpha = al * (u > 0.7 ? 1 : 0.35 + 0.55 * u); g.strokeStyle = u > 0.86 ? P.s[2] : u > 0.68 ? P.s[1] : u > 0.68 - 0.3 * (1 - late) ? P.s[0] : P === FIRE ? '#7a2c1c' : '#1c5a58'; g.lineWidth = Math.max(0.8, w * (0.22 + 0.78 * u * u)); g.lineCap = 'round'; g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]); g.stroke(); } const h = at_(t); g.globalCompositeOperation = 'lighter'; glow(g, h[0], h[1], w * 5, P.g, 0.6 * al); g.globalCompositeOperation = 'source-over'; } g.globalAlpha = 1; }
+  function boom(g, x, y, R, t, s, S, P, layer){ if (t >= BL || t < 0) return; const r = R * S, cy = y - r * 0.22; g.save();
+    if (layer === 'floor'){ g.globalCompositeOperation = 'lighter'; glow(g, x, y, r * 1.75, P.g, 0.85 * Math.pow(1 - t / BL, 1.6), TILT); glow(g, x, y, r * 0.9, P.h, 0.6 * Math.max(0, 1 - t / 0.4), TILT); g.globalCompositeOperation = 'source-over'; shock(g, x, y, r, TILT, t / 0.36, s + 3, S, P, 4.2); g.restore(); return; }
+    const gl = 1 - t / 0.5; if (gl > 0){ g.globalCompositeOperation = 'lighter'; glow(g, x, cy, r * 1.7, P.h, 0.75 * gl * gl); g.globalCompositeOperation = 'source-over'; }
+    streaks(g, x, y, r, t, s, S, P); fireball(g, x, y, R, t, 0.98, s, S, P); shock(g, x, cy, r * 0.98, 0.86, (t - 0.03) / 0.34, s, S, P, 3.4);
+    const u = (t - 0.02) / 0.24; if (u > 0 && u < 1) for (const [k, c, A] of [[2.4, P.s[0], 0.4], [1, P.s[2], 1]]){ g.fillStyle = c; g.globalAlpha = A * (1 - sm((u - 0.6) / 0.4)); for (let i = 0; i < 20; i++){ const a = (Math.floor(i / 2) + 0.7 * hash(s + (i >> 1)) + (i % 2) * 0.16) / 10 * TAU, L = r * (0.95 + 0.5 * hash(s + i * 3)), a1 = L * out(u), a0 = a1 - L * 0.34 * (1 - 0.7 * u); needle(g, x + Math.cos(a) * a0, cy + Math.sin(a) * a0 * 0.9, x + Math.cos(a) * a1, cy + Math.sin(a) * a1 * 0.9, (1.6 + 1.7 * hash(s + i * 5)) * k * S * 0.8); } }
+    const f = t / 0.15; if (f < 1){ g.globalAlpha = 1 - sm((f - 0.4) / 0.6); const q = r * (0.45 + 0.4 * out(f)), G = g.createRadialGradient(x, cy, 0, x, cy, q); G.addColorStop(0, '#ffffff'); G.addColorStop(0.78, P.s[2]); G.addColorStop(0.88, `rgba(${P.h},.8)`); G.addColorStop(1, `rgba(${P.g},0)`); g.fillStyle = G; g.beginPath(); g.arc(x, cy, q, 0, TAU); g.fill(); }
+    g.restore(); }
+  // ---- match side ----
+  let sd_ = 4242; const rr = () => (sd_ = (sd_ * 16807) % 2147483647) / 2147483647;                       // own dice: never touch Math.random, online matches share it
+  let later = [], fx = [], fl = new Map(), last = 0, n = 0, zs = new WeakSet(), over = new WeakSet(); const K = () => SJ.kit, add = o => { if (fx.length > 60) fx.shift(); o.t = 0; o.s = ++n * 0.37 % 7; fx.push(o); return o; };
+  const smoke = (x, y, z, c, v, sz, a, wide) => { if (!K().on(x, y)) return; for (let i = 0; i < c; i++){ const b = a === undefined ? i / c * TAU + rr() * 0.4 : a + (rr() - 0.5) * wide, q = v * (0.6 + 0.6 * rr()); K().part({k: 1, x, y, z: z + 4 * rr(), vx: Math.cos(b) * q, vy: Math.sin(b) * q, vz: 16 + 30 * rr(), g: 0, s: sz * (0.7 + 0.6 * rr()), c: RED[i % 3], life: 0.45 + 0.4 * rr(), al: 0.6}); } };
+  const embers = (x, y, z, c, v, P) => { if (!K().on(x, y)) return; for (let i = 0; i < c; i++){ const b = rr() * TAU, q = v * (0.3 + rr()); K().part({k: 0, x, y, z, vx: Math.cos(b) * q, vy: Math.sin(b) * q, vz: 40 + v * rr(), g: 340, s: 1.6 + 1.8 * rr(), c: P.s[i % 2], life: 0.35 + 0.45 * rr()}); } };
+  const cone = (x, y, z, a, L, W, life, P) => { add({k: 'blast', x, y, z, a, L, W, life, P}); const e = L / CAM_Z * 0.9; smoke(x + Math.cos(a) * e, y + Math.sin(a) * e, z - 6, Math.round(3 + L / 22), 46, 7 + L / 14, a, 1.5); embers(x + Math.cos(a) * e * 0.6, y + Math.sin(a) * e * 0.6, z, Math.round(L / 11), 130, P); };
+  function palm(f, emp){ const a = f.aim; cone(f.x + Math.cos(a) * 10, f.y + Math.sin(a) * 10, 33, a, emp ? 102 : 74, emp ? 31 : 21, emp ? 0.46 : 0.36, FIRE); }
+  function dash(f, a){ cone(f.x + Math.cos(a) * 4, f.y + Math.sin(a) * 4, 30, a, 84, 25, 0.42, FIRE); }
+  function flash(f, a){ add({k: 'flash', x: f.x + Math.cos(a) * 22, y: f.y + Math.sin(a) * 22, z: 34, R: 40}); }
+  function hitAt(x, y, z, R, P, quiet){ add({k: 'hit', x, y, z, R, P: P || FIRE}); if (!quiet){ embers(x, y, z, 7, 120, P || FIRE); smoke(x, y, z, 2, 26, R * 0.5); } }
+  function land(x, y, R, S, teal){ const P = teal ? TEAL : FIRE; S = S || 1; add({k: 'boom', x, y, R: R / S, S, P}); if (!K().on(x, y, 260)) return; embers(x, y, 14, 46, R * 3.2, P);
+    for (let i = 0; i < 9; i++){ const a = rr() * TAU, v = R * (0.9 + 1.5 * rr()); K().part({k: 2, x, y, z: 10, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: 150 + 210 * rr(), g: 620, s: 3 + 4 * rr(), c: i % 3 ? P.s[0] : '#4a2a22', life: 0.6 + 0.4 * rr(), r: rr() * 6}); }
+    later.push({t: 0.55, fn: () => smoke(x, y, 16, 9, R * 0.45, Math.min(26, R * 0.2))}); }   // S > 1 = bigger blast in coarser pixels, so it stays cheap
+  function depth(item, SX, SY, off){ const t = now(), dt = cl((t - last) / 1000, 0, 0.05); last = t; for (const l of later) l.t -= dt; for (const l of later.filter(l => l.t <= 0)) l.fn(); later = later.filter(l => l.t > 0);
+    // Todoroki: a comet per fire auto. It stops where it lands
+    for (const z of zones) if (z.kind === 'todocone' && z.elem === 'fire' && z.src && z.src.id === 'todoroki' && !zs.has(z)){ zs.add(z); const l = z.a - Math.PI / 2; add({k: 'todo', x: z.x + Math.cos(l) * 9, y: z.y + Math.sin(l) * 9, z: 28, a: z.a, d: 14, zn: z, P: z.ph ? TEAL : FIRE}); }
+    for (const o of fx){ o.t += dt; if (o.k !== 'todo') continue; const z = o.zn; o.d = Math.min(z.r, 14 + 520 * o.t); if (o.end){ o.end += dt; continue; } let tg = z.tg || foe(z.src); if (z.done && tg){ const D = Math.hypot(tg.x - z.x, tg.y - z.y); if (o.d >= D - 8 || o.d >= z.r){ o.off = true; over.add(z); hitAt(tg.x, tg.y, 28, 23, o.P); } } else if (o.d >= z.r) o.end = 0.001; }
+    fx = fx.filter(o => !o.off && o.t < (o.k === 'blast' ? o.life : o.k === 'boom' ? BL : o.k === 'flash' ? 0.2 : o.k === 'hit' ? 0.42 : 9) && !(o.end > 0.14));
+    // Sukuna: his flames light up in the air round him, then hunt
+    const live = new Set(); for (const b of bullets) if (b.home && b.src && b.src.id === 'sukuna'){ live.add(b); let q = fl.get(b); if (!q){ fl.set(b, q = {p: [], t: 0, s: ++n}); add({k: 'flash', x: b.x, y: b.y, z: 26, R: 24}); } q.t += dt; q.x = b.x; q.y = b.y; q.a = Math.atan2(b.vy * TILT, b.vx); q.p.push([b.x, b.y]); if (q.p.length > 20) q.p.shift(); }
+    for (const [b, q] of fl) if (!live.has(b)){ fl.delete(b); hitAt(q.x, q.y, 26, 27, FIRE); }
+    const at = (o, fn) => () => { const [e, m] = off(); fn(SX(o.x) + e, SY(o.y) + m - (o.z || 0)); }, ta = a => Math.atan2(Math.sin(a) * TILT, Math.cos(a)), sq = a => Math.hypot(Math.cos(a), Math.sin(a) * TILT);
+    for (const q of fl.values()) item(q.y, () => { const [e, m] = off(); const x = SX(q.x) + e, y = SY(q.y) + m; ctx.save(); ctx.globalCompositeOperation = 'lighter'; glow(ctx, x, y, 30, FIRE.g, 0.4, TILT); ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.ellipse(x, y, 8, 4, 0, 0, TAU); ctx.fill(); ctx.restore(); wake(ctx, q.p.map(p => [SX(p[0]) + e, SY(p[1]) + m - 26]), 5, FIRE, 1); comet(ctx, x, y - 26 + Math.sin(q.t * 9 + q.s) * 1.5, q.a, 9.5 * (0.3 + 0.7 * out(q.t / 0.18)), q.t, q.s, 1, FIRE, 1); });
+    for (const o of fx){
+      if (o.k === 'blast') item(o.y + Math.sin(o.a) * 14 + 1, at(o, (x, y) => blast(ctx, x, y, ta(o.a), o.L * (0.4 + 0.6 * sq(o.a)), o.W, o.t, o.life, o.s, 1, o.P)));
+      else if (o.k === 'hit') item(o.y + 3, at(o, (x, y) => hitFx(ctx, x, y, o.R, o.t, o.s, 1, o.P)));
+      else if (o.k === 'flash') item(o.y + 3, at(o, (x, y) => { const u = o.t / 0.2; ctx.save(); ctx.globalCompositeOperation = 'lighter'; glow(ctx, x, y, o.R * 2.2, FIRE.h, 0.8 * (1 - u)); ctx.globalCompositeOperation = 'source-over'; star(ctx, x, y, o.R * (0.6 + 0.5 * out(u)), 1 - sm(u), o.s, 10, FIRE); ctx.restore(); }));
+      else if (o.k === 'boom'){ item(-1e5, at(o, (x, y) => boom(ctx, x, y, o.R, o.t, o.s, o.S, o.P, 'floor'))); item(o.y + 4, at(o, (x, y) => boom(ctx, x, y, o.R, o.t, o.s, o.S, o.P, 'top'))); }
+      else if (o.k === 'todo'){ const w = {x: o.x + Math.cos(o.a) * o.d, y: o.y + Math.sin(o.a) * o.d, z: o.z}, al = o.end ? 1 - o.end / 0.14 : 1; item(w.y + 1, () => { const [e, m] = off(), x = SX(w.x) + e, y = SY(w.y) + m - o.z, x0 = SX(o.x) + e, y0 = SY(o.y) + m - o.z, p = []; for (let i = 0; i <= 8; i++) p.push([x0 + (x - x0) * i / 8, y0 + (y - y0) * i / 8]); wake(ctx, p, 4.5, o.P, al); comet(ctx, x, y, ta(o.a), 5.5 + 5 * Math.min(1, o.d / 90), o.t, o.s, 1, o.P, al); if (o.t < 0.09) star(ctx, x0, y0, 17, 1 - o.t / 0.09, o.s, 7, o.P); }); } } }
+  return {palm, dash, flash, hitAt, land, depth, blast, boom, hitFx, FIRE, over: z => over.has(z), get n(){ return fx.length + fl.size; }};
+})();
+// ---------- TODOROKI ULT: Flashfreeze Heatwave. R plants him in a field of ice: near-total slow and steady damage around him, he can't move but takes far less. R again (or 3 s, or a stun) ignites it: the longer he held, the harder it hits ----------
+const TD_R = 210, TD_MAX = 3, TD_GROW = 0.3, TD_MIN = 0.35, TD_TICK = 0.5, TD_DR = 0.3, TD_LO = 10, TD_HI = 26;   // radius, longest hold, time the ice needs to reach the edge, earliest recast, damage per 0.25 s, share of damage he still takes, blast at 0 s / 3 s
+const tdOn = f => f.tdT >= 0;
+const tdFront = f => TD_R * Math.min(1, f.tdT / TD_GROW);
+const tdPower = f => TD_LO + (TD_HI - TD_LO) * Math.min(1, Math.max(0, f.tdT) / TD_MAX);
+function tdStart(f){ f.tdT = 0; f.tdTick = 0.25; f.aaW = null; f.aaQ = 0; f.root = Math.max(f.root, 0.1); if (f === player) moveTarget = null; }
+function tdBoom(f){                                  // everything still inside is caught in the blast
+  const R = tdFront(f), dmg = tdPower(f), c = Math.min(1, f.tdT / TD_MAX); f.tdT = -1; f.root = Math.max(f.root > 0.1 ? f.root : 0, 0.25); f.commitT = Math.max(f.commitT || 0, 0.4);
+  zones.push({kind:'tdboom', x:f.x, y:f.y, r:R, c, ph:f.phosT > 0, t:0.5, tick:0, src:f, color:'#ff7a2a'});
+  play3(f, 'r_flash', null, {t0:0.6}); damageArea(f.x, f.y, R, 999);
+  for (const tg of aaCands(f)) if (!(tg.inv > 0) && Math.hypot(tg.x - f.x, tg.y - f.y) < R + tg.r){ hit(tg, dmg, f); if (tg.hp > 0){ applyElem(tg, 'fire', f); applyElem(tg, 'ice', f); } }
+}
+function updateTodoR(f, dt){
+  if (!tdOn(f)) return;
+  if (f.hp <= 0){ f.tdT = -1; return; }
+  if (f.stun > 0 || f.cocoon){ tdBoom(f); return; }   // broken out of it: goes off with whatever it had
+  f.tdT += dt; f.root = Math.max(f.root, 0.1); f.aaW = null; f.commitT = Math.max(f.commitT || 0, 0.2);
+  if (f.a3){ const A = f.a3.act; if (!A || A.name !== 'r_flash') play3(f, 'r_flash', null, {dur:99, loopHold:true}); const q = (f.tdT / 0.9) % 1; f.a3.act.t = 0.02 + 0.52 * (q < 0.5 ? q * 2 : 2 - q * 2); f.a3.act.end = 99; }   // arms out, ice on one side and fire on the other, until he lets go
+  f.tdTick -= dt; const beat = f.tdTick <= 0, R = tdFront(f); if (beat) f.tdTick += 0.25;
+  for (const tg of aaCands(f)){ if (tg.inv > 0 || Math.hypot(tg.x - f.x, tg.y - f.y) >= R + tg.r * 0.5) continue;
+    tg.slowT = Math.max(tg.slowT || 0, 0.12); tg.tdSlowT = 0.12;                        // 60% slow, cut to a quarter again = 90%
+    if (beat){ HIT_TICK = true; NOCRIT = true; hit(tg, TD_TICK, f); HIT_TICK = false; NOCRIT = false; } }
+  if (f.tdT >= TD_MAX) tdBoom(f);
+}
+function botTodoR(f, o, dist, ea){                  // holding the field: let it build, set it off before they get out
+  f.vx = f.vy = 0; f.aim = ea; if (f.tdT < TD_MIN + 0.05) return;
+  const R = TD_R + o.r, hard = botTier(f) === 'hard', easy = botTier(f) === 'easy', out = (o.vx * (o.x - f.x) + o.vy * (o.y - f.y)) > 0;
+  const slip = dist > R - (hard ? 45 : 25) && dist < R && (out || o.dashT > 0), kill = dist < R && tdPower(f) * 0.98 >= o.hp, gone = dist > R + 30 && f.tdT > 1.2;
+  if (kill || (!easy && slip) || (gone && !(o.charge > 0)) ){ f.tdGo = true; castSkill(f, 'r', ea); f.tdGo = false; }
+}
+// ---- draw side ----
+const FB = (() => {
+  const TAU = Math.PI * 2, PX = 2, has = typeof document !== 'undefined' && !!document.createElement, {tex, glow} = HT, now = () => typeof _pnow === 'function' ? _pnow() : performance.now();
+  const cl = (v, a, b) => v < a ? a : v > b ? b : v, sm = u => { u = cl(u, 0, 1); return u * u * (3 - 2 * u); }, out = u => 1 - Math.pow(1 - cl(u, 0, 1), 2.6), hash = k => { const s = Math.sin(k * 57.3 + 1.7) * 43758.5453; return s - Math.floor(s); };
+  let sd_ = 777; const rr = () => (sd_ = (sd_ * 16807) % 2147483647) / 2147483647;     // own dice: never touch Math.random, online matches share it
+  const ICE = {f: [[9, 44, 104], [16, 74, 150], [30, 112, 190]], w: '#e6fbff', g: ['#0f3f86', '#1e6db8', '#4fa9d8', '#9fdcec', '#e9fbff'], l: '90,190,255', s: ['#cdf3ff', '#6fd0ff', '#ffffff']};
+  const TEAL = {f: [[4, 58, 66], [8, 96, 98], [20, 140, 132]], w: '#eafff8', g: ['#0a4e54', '#148a84', '#3fc9b4', '#a0f3df', '#f0fffa'], l: '70,230,200', s: ['#c8fff2', '#4fe0c8', '#ffffff']};
+  const RP = TD_R * CAM_Z, E = a => 0.9 + 0.1 * Math.abs(((a / TAU * 13 + 0.3 * Math.sin(a * 3)) % 1 + 1) % 1 * 2 - 1) - 0.05 * tex(a / TAU, 0.3);    // jagged rim, never past the real edge
+  // the sheet of ice on the floor, painted once: dark deep ice, white frost ferns, and the same ferns in fire for when it is about to blow
+  const sheets = {}; function sheet(p){ const key = p === TEAL ? 't' : 'i'; if (sheets[key]) return sheets[key]; const w = Math.ceil(RP / PX) * 2 + 4, h = Math.ceil(RP * TILT / PX) * 2 + 4, mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }, base = mk(), g = base.getContext('2d'), im = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){ const dx = (x + 0.5 - w / 2) * PX, dy = (y + 0.5 - h / 2) * PX / TILT, r = Math.hypot(dx, dy) / RP, a = Math.atan2(dy, dx); const e = E(a); if (r >= e) continue; const n = tex(dx / 150 + 0.2, dy / 150), v = Math.abs(tex(dx / 70, dy / 70 + 0.4) - 0.5), q = p.f[n > 0.62 ? 2 : n > 0.36 ? 1 : 0], i = (y * w + x) * 4, k = v < 0.02 ? 0.5 : 0, edge = sm((r / e - 0.86) / 0.14) * 0.45; for (let j = 0; j < 3; j++) im.data[i + j] = q[j] + (235 - q[j]) * Math.max(k * 0.6, edge); im.data[i + 3] = 255 * (0.86 - 0.3 * sm((r / e - 0.9) / 0.1)); }
+    g.putImageData(im, 0, 0);
+    const fern = (c, col, s0, cnt) => { const q = c.getContext('2d'); q.fillStyle = col; const dot = (X, Y, al) => { const dx = X, dy = Y; if (Math.hypot(dx, dy) > RP * E(Math.atan2(dy, dx)) * 0.99) return false; q.globalAlpha = al; q.fillRect(Math.round(dx / PX + w / 2), Math.round(dy * TILT / PX + h / 2), 1, 1); return true; };
+      const line = (X, Y, a, L, al, d, s) => { for (let i = 0; i < L; i += 1.6){ a += (hash(s + i) - 0.5) * 0.12; X += Math.cos(a) * 1.6; Y += Math.sin(a) * 1.6; if (!dot(X, Y, al * (1 - 0.5 * i / L))) return; if (d && i > 3 && Math.floor(i / 1.6) % 4 === 0) for (const k of [-1, 1]) if (hash(s + i * 3 + k) < 0.72) line(X, Y, a + k * 1.0, (L - i) * 0.42 * (0.5 + 0.7 * hash(s + i * 7 + k)), al * 0.85, d - 1, s + i * 11 + k); } };
+      for (let i = 0; i < cnt; i++){ const a = i / cnt * TAU + hash(s0 + i) * 0.35, r = RP * (0.1 + 0.62 * hash(s0 + i * 3)); line(Math.cos(a) * r, Math.sin(a) * r, a + (hash(s0 + i * 5) - 0.5) * 0.7, 38 + 46 * hash(s0 + i * 7), 0.95, 2, s0 + i * 131); } };
+    fern(base, p.w, 5, 34); const hot = mk(); fern(hot, p === TEAL ? '#fff6d0' : '#ff7a12', 5, 34); return sheets[key] = {base, hot, w, h}; }
+  // one long crystal at any angle: pale lit face, deep blue face, streaks along its length, white edge. Painted once per size and angle
+  const gems = {}; function gem(h, ang, v, p){ h = Math.max(8, Math.round(h / 6) * 6); const ai = Math.round(ang / 0.13); ang = ai * 0.13; const key = (p === TEAL ? 't' : 'i') + h + '_' + ai + '_' + v; if (gems[key]) return gems[key]; const hw = h * (0.13 + 0.035 * v) + 1.5, R = Math.ceil((h + 6) / PX), c = document.createElement('canvas'); c.width = c.height = R * 2; const g = c.getContext('2d'), ca = Math.cos(ang), sa = Math.sin(ang), lit = Math.cos(ang) > 0 ? -1 : 1;
+    for (let y = 0; y < R * 2; y++) for (let x = 0; x < R * 2; x++){ const X = (x + 0.5 - R) * PX, Y = (y + 0.5 - R) * PX, u = (X * ca + Y * sa) / h, w = -X * sa + Y * ca; if (u < -0.03 || u > 1) continue; const half = hw * (u < 0.42 ? 0.72 + 0.28 * u / 0.42 : u < 0.72 ? 1 - 0.25 * (u - 0.42) / 0.3 : 0.75 * (1 - u) / 0.28), q = w / half; if (Math.abs(q) > 1) continue; const s = q * lit, rg = 0.12 - 0.3 * u, st = hash(Math.floor(q * 4.5) + v * 7 + Math.floor(u * 3) * 13);
+      let k = s > rg ? 3 : s > rg - 0.55 ? 2 : 1; if (st > 0.7) k -= 1; else if (st < 0.16) k += 1; if (Math.abs(s - rg) < 0.13 || u > 0.86) k = 4; if (Math.abs(q) > 0.86) k = s > 0 ? 4 : 0; if (u < 0.1) k = Math.min(k, 1 + (st > 0.5 ? 1 : 0)); g.fillStyle = p.g[cl(k, 0, 4)]; g.fillRect(x, y, 1, 1); }
+    return gems[key] = {c, R}; }
+  // where the crystals stand: [x, y, height, angle, variant, born]. A fan behind him, clumps growing in from the hold, big ones round the rim
+  const LIST = (() => { const L = [], put = (x, y, h, a, tilt, born, s) => L.push({x, y, h, ang: Math.atan2(Math.sin(a) * Math.sin(tilt) * TILT - Math.cos(tilt) * 0.86, Math.cos(a) * Math.sin(tilt)), v: Math.floor(hash(s) * 3), born});
+    for (let i = 0; i < 7; i++){ const u = i / 6 * 2 - 1; put(u * 30 + (hash(i) - 0.5) * 6, -15 - 13 * (1 - u * u) - 5 * hash(i + 3), 56 + 26 * (1 - Math.abs(u)) + 14 * hash(i + 5), u < 0 ? Math.PI : 0, Math.abs(u) * 0.95, 0.04 + 0.05 * hash(i + 7), i); }
+    for (let i = 0; i < 6; i++){ const a = (i + 0.5) / 6 * Math.PI; put(Math.cos(a) * 34, 8 + Math.sin(a) * 15, 13 + 8 * hash(i + 11), a, 1.1, 0.1 + 0.06 * hash(i + 13), i + 20); }
+    const clump = (a, r, h, born, s) => { const n = 4; for (let j = 0; j < n; j++){ const b = a + (hash(s + j) - 0.5) * 1.5, q = j ? 9 + 7 * hash(s + j * 3) : 0, t = (j ? 0.75 : 0.5) + 0.35 * hash(s + j * 5); put(Math.cos(a) * r + Math.cos(b) * q, Math.sin(a) * r + Math.sin(b) * q, h * (j ? 0.32 + 0.3 * hash(s + j * 7) : 1), b, t, born + j * 0.035, s + j * 17); } };
+    for (let i = 0; i < 13; i++){ const a = (i + 0.5 * hash(i + 60)) / 13 * TAU; clump(a, RP * (0.84 + 0.05 * hash(i + 31)), 40 + 24 * hash(i + 33), 0.2 + 0.1 * hash(i + 35), i * 41 + 7); }
+    for (let i = 0; i < 9; i++){ const a = (i + 0.6 * hash(i + 80)) / 9 * TAU + 0.2; clump(a, RP * (0.5 + 0.12 * hash(i + 51)), 22 + 13 * hash(i + 53), 0.7 + 1.7 * i / 9, i * 53 + 900); }
+    return L; })();
+  const rise = t => t <= 0 ? 0 : t < 0.08 ? 1.2 * t / 0.08 : t < 0.17 ? 1.2 - 0.2 * (t - 0.08) / 0.09 : 1;
+  function spike(g, x, y, q, t, S, p, k){ const u = rise(t - q.born) * (1 - k); if (u <= 0.02) return; const m = gem(q.h, q.ang, q.v, p), w = m.R * 2 * PX * S * u; g.drawImage(m.c, Math.round(x + q.x * S - w / 2), Math.round(y + q.y * TILT * S - w / 2), w, w); }
+  function floor(g, x, y, t, k, S, p){ const s = sheet(p), u = out(t / TD_GROW), c = cl(t / TD_MAX, 0, 1), W = s.w * PX * S, H = s.h * PX * S, puls = 0.75 + 0.25 * Math.sin(t * (6 + 12 * c)); g.save(); g.imageSmoothingEnabled = S !== 1; g.save();
+    if (u < 1){ g.beginPath(); for (let i = 0; i < 40; i++){ const a = i / 40 * TAU, r = RP * S * (u * (i % 2 ? 1.12 : 0.9)); g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r * TILT); } g.clip(); }
+    g.globalAlpha = 0.95 * (1 - k); g.drawImage(s.base, x - W / 2, y - H / 2, W, H); if (c > 0.05){ g.globalAlpha = (1 - k) * Math.pow(c, 1.1) * puls; for (let i = 0; i < 2; i++) g.drawImage(s.hot, x - W / 2, y - H / 2, W, H); } g.restore();
+    g.globalCompositeOperation = 'lighter'; glow(g, x, y, RP * 1.12 * S, p.l, (0.3 + 0.35 * Math.max(0, 1 - t / 0.3)) * (1 - k), TILT); glow(g, x, y, RP * (0.35 + 0.6 * c) * S, '255,110,24', 0.55 * c * c * puls * (1 - k), TILT); g.restore(); }
+  // cold wind circling the field: thin pale arcs, pointed at both ends
+  function wind(g, x, y, t, S, p, front){ g.save(); g.fillStyle = p.s[0]; for (let i = 0; i < 6; i++){ const r = RP * S * (0.42 + 0.1 * i), a0 = t * (2.6 - 0.22 * i) + i * 2.1, L = 1.0 + 0.5 * hash(i), z = (14 + 5 * i) * S, w = 2 * S, al = 0.4 + 0.2 * Math.sin(t * 5 + i * 2); let P = []; const end = () => { if (P.length > 1){ g.beginPath(); P.forEach((q, j) => j ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); for (let j = P.length - 1; j >= 0; j--) g.lineTo(q2(P[j])[0], q2(P[j])[1]); g.fill(); } P = []; }, q2 = q => [q[2], q[3]]; g.globalAlpha = al * cl(t / 0.4, 0, 1); for (let j = 0; j <= 14; j++){ const a = a0 + L * j / 14, sn = Math.sin(a), h = w * Math.sin(Math.PI * j / 14); if ((sn >= 0) !== front){ end(); continue; } P.push([x + Math.cos(a) * (r + h), y - z + sn * (r + h) * TILT, x + Math.cos(a) * (r - h), y - z + sn * (r - h) * TILT]); } end(); } g.restore(); }
+  // ---- match side ----
+  let live = new Map(), dead = [], last = 0, zs = new WeakSet(); const K = () => SJ.kit, pal = f => f.phosT > 0 ? TEAL : ICE;
+  const shard = (x, y, z, v, p) => { const a = rr() * TAU, q = v * (0.3 + rr()); K().part({k: 5, x, y, z: z * rr(), vx: Math.cos(a) * q, vy: Math.sin(a) * q, vz: 60 + rr() * v * 1.1, g: 520, s: 3 + rr() * 5, c: p.s[rr() < 0.5 ? 0 : 1], c2: p.s[2], r: rr() * 6, life: 0.45 + rr() * 0.45}); };
+  const snow = (x, y, p) => { const a = rr() * TAU, r = TD_R * Math.sqrt(rr()); K().part({k: 4, x: x + Math.cos(a) * r, y: y + Math.sin(a) * r, z: 10 + rr() * 60, vx: -Math.sin(a) * 60, vy: Math.cos(a) * 60, vz: 8 - rr() * 22, g: 0, nd: 1, s: 1.4 + rr() * 1.8, c: p.s[rr() < 0.5 ? 0 : 2], ph: rr() * 6, life: 0.8 + rr() * 0.6}); };
+  function depth(item, SX, SY, off){ const n = now(), dt = cl((n - last) / 1000, 0, 0.05); last = n;
+    for (const [f, s] of live) if (!tdOn(f) || f.hp <= 0 || !fighters.includes(f)){ live.delete(f); if (fighters.includes(f)) dead.push({...s, k: 0}); }
+    for (const f of fighters) if (tdOn(f) && f.hp > 0){ let s = live.get(f); if (!s){ live.set(f, s = {p: pal(f)}); if (K().on(f.x, f.y, 220)){ K().snd('iceUp', f.x, f.y); for (let i = 0; i < 26; i++) shard(f.x + (rr() - 0.5) * 60, f.y + (rr() - 0.5) * 40, 20, 260, s.p); } } s.x = f.x; s.y = f.y; s.t = f.tdT; s.f = f; if (K().on(f.x, f.y, 220) && rr() < dt * 26) snow(f.x, f.y, s.p); if (s.t > 1.5 && rr() < dt * 14 * (s.t / TD_MAX)){ const a = rr() * TAU, r = TD_R * rr() * 0.8; K().part({k: 0, x: f.x + Math.cos(a) * r, y: f.y + Math.sin(a) * r, z: 2, vx: 0, vy: 0, vz: 60 + 70 * rr(), g: -20, s: 2, c: '#ff9a2e', life: 0.5 + 0.4 * rr()}); } }
+    for (const z of zones) if (z.kind === 'tdboom' && !zs.has(z)){ zs.add(z); const p = z.ph ? TEAL : ICE; BX.land(z.x, z.y, z.r * CAM_Z * (0.72 + 0.28 * z.c), 1.7, z.ph); if (K().on(z.x, z.y, 260)){ for (const q of LIST) if (q.h > 24) for (let i = 0; i < 2; i++) shard(z.x + q.x / CAM_Z, z.y + q.y / CAM_Z, q.h * 0.8, 230 + 160 * z.c, p); K().mark(z.x, z.y, z.r * 0.8, '#ff9a2e', 1.4); K().snd('iceBreak', z.x, z.y); K().snd('slam', z.x, z.y); JZ.kick(z.x, z.y, 4 + 5 * z.c); } }
+    for (const o of dead) o.k += dt / 0.5; dead = dead.filter(o => o.k < 1);
+    for (const o of [...live.values(), ...dead]){ const k = o.k || 0, W = fn => () => { const [e, m] = off(); ctx.save(); fn(Math.round(SX(o.x) + e), Math.round(SY(o.y) + m)); ctx.restore(); };
+      item(k ? -1e5 - 1 : -1e5 + 1, W((x, y) => floor(ctx, x, y, o.t, k, 1, o.p))); if (o.k > 0) continue;
+      for (const q of LIST) if (o.t > q.born) item(o.y + q.y / CAM_Z, W((x, y) => spike(ctx, x, y, q, o.t, 1, o.p, 0)));
+      item(o.y - 2, W((x, y) => wind(ctx, x, y, o.t, 1, o.p, false))); item(o.y + 30, W((x, y) => wind(ctx, x, y, o.t, 1, o.p, true)));
+      item(o.y + 3, W((x, y) => { const c = cl(o.t / TD_MAX, 0, 1); ctx.fillStyle = '#111'; ctx.fillRect(x - 24, y + 10, 48, 6); ctx.fillStyle = c > 0.98 ? '#ff3b3b' : c > 0.5 ? '#ff9a2e' : '#7fd8ff'; ctx.fillRect(x - 24, y + 10, Math.round(48 * c), 6); })); } }
+  // character page
+  function show(g, x, y, t, S, layer){ if (layer === 'back'){ g.save(); g.translate(0, y); g.scale(1, 0.42); floor(g, x, 0, t, 0, S, ICE); g.restore(); wind(g, x, y, t, S, ICE, false); } for (const q of LIST) if ((q.y < 0) === (layer === 'back')) spike(g, x, y, {...q, y: q.y * 0.42}, t, S, ICE, 0); if (layer === 'front') wind(g, x, y, t, S, ICE, true); }
+  return {depth, show, get n(){ return live.size + dead.length; }};
+})();
 function hit(f, dmg, src, kx, ky){
   const was = CRIT; CRIT = CR.roll(f, src);
   try { hitRaw(f, CRIT ? dmg * CR.MUL : dmg, src, kx, ky); } finally { CRIT = was; }
@@ -2737,6 +2965,7 @@ function hitRaw(f, dmg, src, kx, ky){
   if (f.tetherT > 0) dmg *= 1.2;                     // Black Whip: +20% damage taken
   if (src && src.id==='midoriya' && src.ofaT>0) dmg *= 1 + GEAR_BONUS[src.gear||1];   // One For All dmg boost by gear
   if (f.jwBar > 0) dmg *= 0.8;                       // Ruler's Authority: -20% damage taken
+  if (tdOn(f)) dmg *= TD_DR;                          // Todoroki in his ice field: -70% damage taken
   if (f.drT > 0) dmg *= 0.6;                         // Howitzer tornado: -40% damage taken
   const nrHp0 = f.hp;
   if (f.nrSh > 0 && dmg > 0){ dmg = NR.shield(f, dmg); if (dmg <= 0) return; }   // Kurama shield soaks damage
@@ -2942,11 +3171,8 @@ const SKILLS = {
     }},
     // E: Vortex: element of the last attack. Lands -> 2s fire/ice cocoon (stun, tiny chip). Next hit breaks it, same element +15%
     e:{name:'Flame Vortex / Ice Tomb', label:f => f.lastElem==='ice' ? 'Ice Tomb' : 'Flame Vortex', cd:6, est:2, chan:0, cast(f,a){ vortex(f, a); }},   // instant
-    // R: Flashfire Freeze (long channel): freezing air in a big area ahead (heavy slow 1s, ignores walls),
-    //    then it ignites: big damage, 0.7s knock-up (can't be hit while airborne), burn + ice slow
-    r:{name:'Flashfreeze Heatwave', hud:'Flashfreeze', chan:0.5, cast(f,a){
-      zones.push({kind:'flashfreeze', ph:f.phosT>0, x:f.x+Math.cos(a)*f.r, y:f.y+Math.sin(a)*f.r, a, r:FF_R, half:FF_HALF, t:0.6, tick:0, src:f, color:'#bfefff'});   // big cone in front of him: 0.6s chill, then it ignites
-    }}
+    // R: ice field around him (90% slow, steady damage); he is rooted and takes 70% less. R again, 3 s or a stun: it ignites, harder the longer it was held
+    r:{name:'Flashfreeze Heatwave', hud:'Flashfreeze', label:f => tdOn(f) ? 'IGNITE' : 'Flashfreeze', chan:0, cast(f){ tdStart(f); }}
   },
   naruto: {
     // Passive Kurama's Chakra: below 15% HP (once per match) speed boost and heal to 30%. Q Rasenshuriken | W Shadow Clone Jutsu | E Summoning Jutsu | R Kurama Mode
@@ -3410,7 +3636,8 @@ function finishChannel(f){
 function castSkill0(f, key, ang){
   const sk = SKILLS[f.id] && SKILLS[f.id][key];
   if (f.id==='naruto' && NR.locked(f, key)) return false;   // Kurama form: Q/W/E locked
-  if (!sk || f.hp<=0 || f.stun>0 || f.fly || f.howT>=0 || f.silT>0 || f.chan || f.lunge) return false;   // silenced / channeling: no abilities
+  if (!sk || f.hp<=0 || f.stun>0 || f.fly || f.howT>=0 || (f.silT>0 && !tdOn(f)) || f.chan || f.lunge) return false;   // silenced / channeling: no abilities
+  if (tdOn(f)){ if (key !== 'r' || f.tdT < TD_MIN || (botControlled(f) && !f.tdGo && !demo)) return false; f.last = 'r'; tdBoom(f); return true; }   // Todoroki holding his ice field: only R, which ignites it
   if (botControlled(f) && MATCH.hold(f, key)) return false;   // matchup: hold this skill right now
   const prevLast = f.last;
   if (!(f===player && (!bots || demo))) ang += (Math.random()-0.5)*botDiff(f).aim;   // bot aim error (Easy)
@@ -3572,14 +3799,14 @@ function botOffense(f, o, dist, ea){
     const heading = t + (f.tempDir||-1)*TEMP_DRIFT*1.5;   // where the temperature will be in a moment
     const wantIce = heading > 10, wantFire = heading < -10;
     if (diver(o)){                                 // vs Sukuna: stay far away, damage with abilities; autos only when he's on top of him
-      if (f.ult>=100 && dist < 300 && softened(o) && castSkill(f,'r',ea)) return;
+      if (f.ult>=100 && dist < TD_R - 60 && (softened(o) || dist < 110) && castSkill(f,'r',ea)) return;
       if (o.stun>0.25 && !o.cocoon && dist < (f.lastElem==='ice' ? VORTEX_R : 130) + o.r && castSkill(f,'e',ea)) return;   // stunned: cocoon him (goes through my wall)
       if (dist < 330 && !o.cocoon && castSkill(f,'q',lead)) return;                         // Ice Wall: slow, stun if dead center
       if (dist < 440 && !o.cocoon && castSkill(f,'w',lead)) return;                         // Hell Spider: 3 lines = stun (great to disengage)
       return;
     }
     const softT = o.stun>0 || o.slowT>0 || o.iceT>0 || o.tetherT>0;
-    if (f.ult>=100 && dist < 300 && (ph || softT) && castSkill(f,'r',ea)) return;   // Flashfire on a slowed / stunned target
+    if (f.ult>=100 && dist < TD_R - 50 && (ph || softT || dist < 120) && castSkill(f,'r',ea)) return;   // Flashfire on a slowed / stunned target
     if (ph){
       if (!diver(o) && dist < 140 && castSkill(f,'e',ea)) return;              // try a cocoon (can miss); the follow-up uses the same element
       if (dist < 320 && castSkill(f,'q',lead)){ f.comboW = 1.0; return; }      // stun, then Hell Spider on them
@@ -3858,9 +4085,7 @@ const MATCH = (() => {
       const a = toCenter(); if (dist < 300) dash(f, a); away(f, a); return true; }
     if ((o.id==='gojo' || o.id==='sukuna') && o.charge>0 && (o.chargeMax||0) >= 0.45 && dist < DOMAIN_R + 30 && know(f,'dom','adv')){   // Void / Shrine winding up: get out of the radius
       if (!dash(f, out)) away(f, out); return true; }
-    const fz = zones.find(z => z.kind==='flashfreeze' && z.src && z.src.team!==f.team && inCone(z, f.x, f.y, f.r));   // Flashfire: leave the cone sideways
-    if (fz && know(f,'ff','adv')){ const sd = Math.sin(Math.atan2(f.y-fz.y, f.x-fz.x) - fz.a) >= 0 ? 1 : -1, a = fz.a + sd*Math.PI/2; if (!dash(f, a)) away(f, a); return true; }
-    if (o.id==='todoroki' && o.chan && o.chan.key==='r' && dist < FF_R + 30 && know(f,'ff','adv')){ const a = ea + (f.strD||1)*Math.PI/2; if (!dash(f, a)) away(f, a); return true; }   // ... and sidestep it while it charges
+    if (o.id==='todoroki' && tdOn(o) && dist < TD_R + 70 && know(f,'ff','adv')){ if (dist < TD_R + f.r + 6){ if (!dash(f, out)) away(f, out); } else away(f, out); return true; }   // ice field up: dash out, stay out
     if (o.sdE && Math.hypot(f.x-o.sdE.x, f.y-o.sdE.y) < o.sdE.r + f.r && know(f,'am','basic')){ away(f, Math.atan2(f.y-o.sdE.y, f.x-o.sdE.x)); return true; }   // never stand in Amaterasu
     if ((o.djW || o.lvR || o.zHold>0 || (o.lunge && dist<280)) && know(f,'cc','adv')){   // they committed (Feral, Levi pull, Zenitsu charge, a dash): a stun beats it
       for (const [k, rng] of (STUN[f.id]||[])){ if (dist < rng && SKILLS[f.id][k] && skillUp(f,k) && castSkill(f,k,ea)){ f.thinkT = 0; break; } } }
@@ -4083,6 +4308,7 @@ function runAI(f, o, dt){
     const need = Math.max(0, Math.min(1, (dist + 80 - ZQ_MIN)/(ZQ_MAX - ZQ_MIN)));
     if (f.zHold >= need){ f.zK = Math.min(1, f.zHold); f.zHold = 0; castSkill(f, 'q', Math.atan2(o.y + o.vy*0.15 - f.y, o.x + o.vx*0.15 - f.x)); return; }
   }
+  if (tdOn(f)){ botTodoR(f, o, dist, ea); return; }
   if (f.howT>=0){ botHowitzer(f, o, ea, dist); return; }
   if (f.stun<=0 && f.root<=0 && bakugoTank(f, o, dist)) return;
   const sh = shrineOf(f);
@@ -4317,7 +4543,7 @@ function update(dt){
   if (training){
     enemy.vx = enemy.vy = 0; enemy.aim = Math.atan2(player.y-enemy.y, player.x-enemy.x);   // faces you (Grenade can stun it)
     if (performance.now() - dummyLastHit > 3000) enemy.hp = enemy.max;
-    if (player.ult < 100 && player.howT < 0 && !player.fly){                           // ult refills 3s after you use it
+    if (player.ult < 100 && player.howT < 0 && !tdOn(player) && !player.fly){                           // ult refills 3s after you use it
       if (!ultRefillAt) ultRefillAt = performance.now() + 3000;
       else if (performance.now() >= ultRefillAt){ player.ult = 100; ultRefillAt = 0; }
     }
@@ -4362,10 +4588,11 @@ function update(dt){
     ultTick(f, dt);
     if (f.id==='tanjiro') updateTanjiro(f, dt);
     if (f.id==='zenitsu') updateZenitsu(f, dt);
+    if (f.id==='todoroki') updateTodoR(f, dt);
     if (updateBakugo(f, dt) || updateLunge(f, dt)){ f.atkCd -= dt; f.inv -= dt; continue; }
     if (f.stun>0 || f.root>0 || f.aaW){ f.vx = 0; f.vy = 0; }   // domain wind-up roots the caster
     const gi = foe(f), infD0 = gi && gi.infT>0 ? Math.hypot(f.x-gi.x, f.y-gi.y) : 0;   // Gojo's Infinity: can't walk into the bubble
-    let sm = f.dashT>0 ? 1 : (f.slowT>0 ? 0.4 : f.lslowT>0 ? 0.8 : 1) * (f.sdSlow||1) * (f.djSpd||1) * (f.rzSlow||1) * (f.pwSlow||1) * (f.mgSlowT>0 ? 0.5 : 1) * (f.howT>=0 ? 0.6 : 1) * (f.tetherT>0 ? 0.9 : 1) * (f.iceT>0 ? 0.9 : 1) * (f.phosT>0 ? 1.3 : 1) * (f.hino ? HINO_SPD : 1) * (f.wpT>0 ? WP_SPD : 1) * (f.zSlowT>0 ? f.zSlowK : 1) * (f.zHold>0 ? 0.6 : 1) * (f.frost ? 0.8 : 1) * (f.ofaT>0 ? 1 + GEAR_BONUS[f.gear||1] : 1) * (f.id==='midoriya' && zones.some(z => z.kind==='smoke' && z.src===f && Math.hypot(f.x-z.x, f.y-z.y) < z.r) ? 1.2 : 1);   // dashes ignore slows; Midoriya +20% in his smoke
+    let sm = f.dashT>0 ? 1 : (f.slowT>0 ? 0.4 : f.lslowT>0 ? 0.8 : 1) * (f.tdSlowT>0 ? 0.25 : 1) * (f.sdSlow||1) * (f.djSpd||1) * (f.rzSlow||1) * (f.pwSlow||1) * (f.mgSlowT>0 ? 0.5 : 1) * (f.howT>=0 ? 0.6 : 1) * (f.tetherT>0 ? 0.9 : 1) * (f.iceT>0 ? 0.9 : 1) * (f.phosT>0 ? 1.3 : 1) * (f.hino ? HINO_SPD : 1) * (f.wpT>0 ? WP_SPD : 1) * (f.zSlowT>0 ? f.zSlowK : 1) * (f.zHold>0 ? 0.6 : 1) * (f.frost ? 0.8 : 1) * (f.ofaT>0 ? 1 + GEAR_BONUS[f.gear||1] : 1) * (f.id==='midoriya' && zones.some(z => z.kind==='smoke' && z.src===f && Math.hypot(f.x-z.x, f.y-z.y) < z.r) ? 1.2 : 1);   // dashes ignore slows; Midoriya +20% in his smoke
     if (f.asleep && sm < 1) sm = 1;                  // Zenitsu asleep: his movement speed can't be reduced
     if (botControlled(f) && f.dashT<=0) steerAround(f);
     { const tx = Math.min(W-f.r, Math.max(f.r, f.x + (f.vx*sm+f.kx)*dt)), ty = Math.min(H-f.r, Math.max(f.r, f.y + (f.vy*sm+f.ky)*dt));
@@ -4376,7 +4603,7 @@ function update(dt){
       if (d1 < lim){ f.x = gi.x + dx/d1*lim; f.y = gi.y + dy/d1*lim; } }
     f.kx -= f.kx*8*dt; f.ky -= f.ky*8*dt;
     f.atkCd -= dt; f.dashCd -= dt; f.inv -= dt;
-    f.stun -= dt; f.slowT -= dt; f.infT -= dt; f.root -= dt; if (f.redT>0) f.redT -= dt;
+    if (f.tdSlowT>0) f.tdSlowT -= dt; f.stun -= dt; f.slowT -= dt; f.infT -= dt; f.root -= dt; if (f.redT>0) f.redT -= dt;
     for (const k in f.cd) f.cd[k] -= dt;
     if (f.id==='zenitsu' && f.asleep && f.cd.q>0) f.cd.q -= dt*(ZQ_CD/ZQ_CD_SLEEP - 1);   // asleep: Thunderclap charges come back faster
     const sks = SKILLS[f.id];
@@ -4743,7 +4970,7 @@ function hud(){
     const cdLeft = (f.cd[kk]||0) > 0.05 ? f.cd[kk] : 0;
     const gearFlash = kk==='r' && f.gearWin>0;
     const lockOn = f.id==='tanjiro' && kk==='e' && fluxLock(f);   // Tanjiro: E is free while the enemy is knocked up
-    const ready = (f.id==='levi' && (kk==='q' || kk==='r')) ? (LV.odm(f)>=1 && cdLeft<=0) : lockOn || (kk==='r' ? (f.ult>=100 || f.howT>=0 || gearFlash || (f.id==='denji' && f.djMark>0)) : sk.cost ? ((kk==='e' && f.e2>0 && f.e2<=ZE_WIN) || chg(f,'q') >= sk.cost) : sk.charges ? charges>0 : staged ? f.qgap<=0 : cdLeft<=0);
+    const ready = (f.id==='levi' && (kk==='q' || kk==='r')) ? (LV.odm(f)>=1 && cdLeft<=0) : lockOn || (kk==='r' ? (f.ult>=100 || f.howT>=0 || tdOn(f) || gearFlash || (f.id==='denji' && f.djMark>0)) : sk.cost ? ((kk==='e' && f.e2>0 && f.e2<=ZE_WIN) || chg(f,'q') >= sk.cost) : sk.charges ? charges>0 : staged ? f.qgap<=0 : cdLeft<=0);
     drawIcon(f, kk, x, y, bw, bh);                     // themed picture for each ability
     if (kk==='r' && f.id!=='levi'){                    // ult meter: bar up the right edge
       const u = Math.min(100, f.ult);
@@ -4770,7 +4997,7 @@ function hud(){
     }
     ctx.textAlign = 'center';
     let mid = '';
-    if (kk==='r' && f.id!=='levi') mid = gearFlash ? 'PRESS '+kbName(KB.r) : f.ofaT>0 ? f.ofaT.toFixed(1)+'s' : f.howT>=0 ? 'LAUNCH' : Math.floor(Math.min(100,f.ult))+'%';
+    if (kk==='r' && f.id!=='levi') mid = gearFlash ? 'PRESS '+kbName(KB.r) : f.ofaT>0 ? f.ofaT.toFixed(1)+'s' : f.howT>=0 ? 'LAUNCH' : tdOn(f) ? 'IGNITE' : Math.floor(Math.min(100,f.ult))+'%';
     else if (staged) mid = 'PART '+(f.qst+1);
     else if (lockOn) mid = 'NOW!';
     else if (cdLeft>0 && !(sk.charges && charges>0)) mid = cdLeft.toFixed(1);
@@ -4935,20 +5162,20 @@ const FX3 = (() => {
     for (let ri = 0; ri < 9; ri++){ const th = (ri / 8 - 0.5) * Math.PI / 2 * 0.96; for (let k = 0; k < 7; k++){
       const rr = 14 + k * 15.5 + (Math.random() - 0.5) * 7, jt = (Math.random() - 0.5) * 0.07;
       st.push({th: th + jt, rr, delay: rr / 106 * 0.14 + Math.random() * 0.03, life: 0.28 + Math.random() * 0.2, z: 38 + (Math.random() - 0.5) * 8, ph: Math.floor(Math.random() * 3), big: k / 6}); } }
-    stars.push({ox, oy, wy: f.y + Math.sin(a) * 24, a, t: 0, st, flash: false}); flashT = 0.2;
+    stars.push({ox, oy, wy: f.y + Math.sin(a) * 24, a, t: 0, st, flash: false}); flashT = 0.2; BX.flash(f, a);
   }
   function bakUpdate(dt){
     const now = new Map();
     for (const b of bullets) if (b.src && b.src.id === 'bakugo' && b.line) now.set(b, [SX(b.x), SY(b.y)]);
-    for (const [b, p] of bkB) if (!now.has(b)) effect('ap_hit', p[0], p[1], 34, 1.5);
+    for (const [b, p] of bkB) if (!now.has(b)) BX.hitAt(p[0] / CAM_Z, WY(p[1]), 34, 17, null, true);
     bkB.clear(); for (const [b, p] of now) bkB.set(b, p);
     for (const z of zones) if (z.kind === 'boom' && z.src && z.src.id === 'bakugo' && !bkZ.has(z)){ bkZ.add(z);
-      if (z.r >= 60){ effect('howitzer_boom', SX(z.x), SY(z.y), 0, 2.2, true); shake = 0.55; }
-      else { const a0 = z.src ? Math.atan2(z.src.y - z.y, z.src.x - z.x) + Math.PI : 0; effectDir('prop_blast', SX(z.src.x + Math.cos(a0) * 4), SY(z.src.y + Math.sin(a0) * 4), 32, 1.9, Math.atan2(Math.sin(a0) * TILT, Math.cos(a0))); shake = Math.max(shake, 0.12); } }
+      if (z.r >= 60){ BX.land(z.x, z.y, z.r * CAM_Z); shake = 0.55; }
+      else { const a0 = z.src ? Math.atan2(z.src.y - z.y, z.src.x - z.x) + Math.PI : 0; BX.dash(z.src, a0); shake = Math.max(shake, 0.12); } }
     for (const f of fighters) if (f.id === 'bakugo' && f.fly){
-      if (!bkF.has(f.fly)){ bkF.add(f.fly); effect('blast_boom', SX(f.x), SY(f.y), 26, 2.2); shake = Math.max(shake, 0.2); }
+      if (!bkF.has(f.fly)){ bkF.add(f.fly); BX.hitAt(f.x, f.y, 26, 38); shake = Math.max(shake, 0.2); }
       f.fly.tr = (f.fly.tr || 0) + dt;
-      if (f.fly.tr > 0.025){ f.fly.tr = 0; const k = Math.min(1, f.fly.t / f.fly.dur); effect('ap_hit', SX(f.x), SY(f.y), 34 + Math.sin(k * Math.PI) * 60, 1.6); }
+      if (f.fly.tr > 0.025){ f.fly.tr = 0; const k = Math.min(1, f.fly.t / f.fly.dur); BX.hitAt(f.x, f.y, 34 + Math.sin(k * Math.PI) * 60, 15, null, true); }
     }
     for (let i = stars.length - 1; i >= 0; i--){ const b = stars[i]; const t0 = b.t; b.t += dt; if (t0 < 0 && b.t >= 0) flashT = 0.2; if (b.t > 1) stars.splice(i, 1); }
     flashT = Math.max(0, flashT - dt);
@@ -4968,14 +5195,14 @@ const FX3 = (() => {
   }
   function flyAng(f){ const q = f.fly, k = Math.min(1, q.t / q.dur); return Math.atan2((q.ty - q.sy) * CAM_Z * TILT - 60 * Math.PI * Math.cos(k * Math.PI), (q.tx - q.sx) * CAM_Z); }
   function bakDepth(item){
+    HT.depth(item, SX, SY, () => [ME, MF]); BX.depth(item, SX, SY, () => [ME, MF]); FB.depth(item, SX, SY, () => [ME, MF]);
     for (const b of bullets) if (b.src && b.src.id === 'bakugo' && b.line){ const X = SX(b.x), Y = SY(b.y); item(b.y, () => drawFx('ap_shot', b.age || 0, X, Y, 34, Math.atan2(b.vy * TILT, b.vx), 2)); }
     for (const f of fighters){
       if (f.id !== 'bakugo' || f.hp <= 0) continue; const X = SX(f.x), Y = SY(f.y);
       if (f.howT >= 0){
-        const t = f.howT, c = Math.min(1, t / 2), sc = 1.15 + 0.4 * c, amp = 5 + 15 * c;
+        const t = f.howT;
         item(-1e5, () => { ringE(X, Y, HOW_R, '#ffb02a', 0.55, true); ringE(X, Y, HOW_RANGE, '#ff4a10', 0.35, true);
           if (f === player && !bots){ let tx = mouse.x - f.x, ty = mouse.y - f.y; const d = Math.hypot(tx, ty); if (d > HOW_RANGE){ tx *= HOW_RANGE / d; ty *= HOW_RANGE / d; } ringE(SX(f.x + tx), SY(f.y + ty), HOW_LAND_R, '#ff4a10', 0.7, false); } });
-        item(f.y - 1, () => { ctx.globalAlpha = 0.92; if (t < 0.36) drawFxB('howitzer_tornado_start', t, X, Y, 1.25, 6); else wave(t > 1.3 ? 'howitzer_tornado_hot' : 'howitzer_tornado', t, X, Y, sc, amp); ctx.globalAlpha = 1; });
         if (t >= 2) item(f.y + 2, () => { const q = (t - 2) % 0.5 / 0.5; ctx.save(); ctx.globalAlpha = 0.8 * (1 - q); ctx.strokeStyle = '#fff3b0'; ctx.lineWidth = 3;
           ctx.beginPath(); ctx.ellipse(Math.round(X + ME), Math.round(Y + MF), (30 + q * 70), (30 + q * 70) * TILT, 0, 0, 7); ctx.stroke(); ctx.restore(); });
         item(f.y + 3, () => { const k = Math.min(1, t / HOW_MAX); ctx.fillStyle = '#111'; ctx.fillRect(Math.round(X + ME - 24), Math.round(Y + MF + 10), 48, 6); ctx.fillStyle = t > HOW_MAX ? '#ff3b3b' : '#ffd93d'; ctx.fillRect(Math.round(X + ME - 24), Math.round(Y + MF + 10), Math.round(48 * k), 6); });
@@ -5005,7 +5232,7 @@ const FX3 = (() => {
                 t: 0, sweepT: o.sweepT || 0.08, hold: o.hold || 0.06, life: o.life || 0.34, cols: o.cols});
   }
   function melee(f, cleave, combo, emp){
-    if (f.id === 'bakugo'){ const fa = f.aim; effectDir(emp ? 'palm_blast_big' : 'palm_blast', SX(f.x) + Math.cos(fa) * 9, SY(f.y) + Math.sin(fa) * 9 * TILT, 33, emp ? 2.1 : 1.7, Math.atan2(Math.sin(fa) * TILT, Math.cos(fa))); return; }
+    if (f.id === 'bakugo'){ BX.palm(f, emp); return; }
     if (f.id !== 'sukuna') return;
     const fa = f.aim;
     if (cleave) smear(f, 'h', fa, 112 * D2R, -112 * D2R, {R: 76, w: 22, h: 30, tp: 0.3, lo: 0.75});
@@ -5090,7 +5317,7 @@ function spaceFloor(cx, cy, R, t, pal, swirl){
         if (Math.random() < dt * 90) for (let k = 0; k < 2; k++) kick(X, Y, -s, c * TILT, c, s * TILT, 1.3);
       } else if (b.home && b.src && b.src.id === 'sukuna') nowFire.set(b, [X, Y]);
     }
-    for (const [b, p] of fires) if (!nowFire.has(b)) effect('fire_burst', p[0], p[1], 26, 1.6);   // a flame went out / hit: burst
+    for (const [b, p] of fires) if (!nowFire.has(b)) {}   // a flame went out / hit: burst
     fires = nowFire;
     // zones
     for (const z of zones){
@@ -5192,7 +5419,6 @@ function spaceFloor(cx, cy, R, t, pal, swirl){
       ring(SX(f.x), SY(f.y), INF_R * CAM_Z, (Math.floor(T * 10) % 3) ? '#a8ecff' : '#ffffff', {dash: 40, phase: T * 0.2});
     for (const b of bullets){
       if (b.aura && b.src && b.src.id === 'gojo') ring(SX(b.x), SY(b.y), b.aura.r * CAM_Z, '#a84dff', {dash: 24, phase: -(b.age || 0) * 0.8});   // Purple's pull
-      if (b.home && b.src && b.src.id === 'sukuna') disc(SX(b.x), SY(b.y), 12, '#ff6a10', 0.18);   // firelight
     }
     flush(0);
   }
@@ -5209,7 +5435,6 @@ function spaceFloor(cx, cy, R, t, pal, swirl){
       const X = SX(b.x), Y = SY(b.y), age = b.age || 0;
       if (b.track && b.src && b.src.id === 'gojo') item(b.y, () => { shadow(X, Y, 8); drawFx('blue_orb', age, X, Y, HAND_Z * 0.6, 0, 1 + Math.min(1, age / 1.6) * 0.8); });
       else if (b.aura && b.src && b.src.id === 'gojo') item(b.y, () => { shadow(X, Y, 20); drawFx('purple_orb', age, X, Y, HAND_Z + 4, 0, 1.6); });
-      else if (b.home && b.src && b.src.id === 'sukuna') item(b.y, () => { shadow(X, Y, 7); drawFx('fireball', age, X, Y, 26, Math.atan2(b.vy * TILT, b.vx), 2); });
     }
     for (const z of zones){
       if (z.kind === 'blue' && z.src && z.src.id === 'gojo' && z.t > 0.2) item(z.y, () => drawFx('blue_orb', z.age3, SX(z.x), SY(z.y), 18 + 2 * Math.sin(z.age3 * 4), 0, 1 + Math.min(1, (z.r - 45) / 65) * 0.8));
@@ -5473,6 +5698,7 @@ const TD = (() => {
     const front = Math.min(c.R, 12 + 520 * c.t), fq = front / c.R, side = c.el === 'fire' ? -1 : 1, l = c.a + side * Math.PI / 2;
     const hx = c.x + Math.cos(l) * 9, hy = c.y + Math.sin(l) * 9;
     if (c.el === 'fire'){
+      return;                                            // BX draws it
       const f = F('fire_comet', c.ph); if (!f || !f.img.complete) return; const k = fi(f, c.t, true), sc = 0.35 + 1.25 * fq * fq, al = front >= c.R ? Math.max(0, 1 - (c.t - (c.R - 12) / 520) / 0.15) : 1;
       if (al <= 0) return;
       at(hx + Math.cos(c.a) * front, hy + Math.sin(c.a) * front, () => { ctx.globalAlpha = al; ctx.translate(0, -28); ctx.rotate(Math.atan2(Math.sin(c.a) * TILT, Math.cos(c.a)));
@@ -5514,7 +5740,7 @@ const TD = (() => {
     for (const c of cones) push({y: c.el === 'fire' ? c.y + 2 : c.y + Math.sin(c.a) * 30, fn: () => drawCone(c)});
     for (const u of ults) push({y: u.y + 8, fn: () => drawUlt(u)});
   }
-  const ownsZone = z => mine(z.src) && (z.kind === 'todocone' || z.kind === 'icewall' || z.kind === 'flashfreeze' || z.kind === 'ffboom');
+  const ownsZone = z => mine(z.src) && (z.kind === 'todocone' || z.kind === 'icewall' || z.kind === 'flashfreeze' || z.kind === 'ffboom' || z.kind === 'tdboom');
   const ownsBullet = b => !!(b.snake && mine(b.src));
   const ownsObst = o => !!(o.ice && mine(o.owner));
   return {sheets: FXT, update, depth, ownsZone, ownsBullet, ownsObst, cocoon: drawCocoon};
@@ -5790,10 +6016,10 @@ const JW = (() => {
     const f = s.f, tg = foe(f);
     if (s.kvx || s.kvy){ s.x += s.kvx * dt; s.y += s.kvy * dt; const dk = Math.exp(-7 * dt); s.kvx *= dk; s.kvy *= dk; if (Math.hypot(s.kvx, s.kvy) < 5) s.kvx = s.kvy = 0; s.x = Math.max(20, Math.min(W - 20, s.x)); s.y = Math.max(20, Math.min(H - 20, s.y)); }
     if (s.px && (s.px.kx || s.px.ky)){ s.kvx = (s.kvx || 0) + s.px.kx; s.kvy = (s.kvy || 0) + s.px.ky; s.px.kx = s.px.ky = 0; }
-    const st = s.st || (s.st = {}); for (const k of ['stun', 'root', 'slowT', 'vulnT', 'tetherT', 'wpT', 'infT', 'drT', 'silT', 'iceT', 'burnT', 'knockT', 'lslowT', 'empT', 'zapPara']) if (st[k] > 0) st[k] -= dt;
+    const st = s.st || (s.st = {}); for (const k of ['stun', 'root', 'tdSlowT', 'slowT', 'vulnT', 'tetherT', 'wpT', 'infT', 'drT', 'silT', 'iceT', 'burnT', 'knockT', 'lslowT', 'empT', 'zapPara']) if (st[k] > 0) st[k] -= dt;
     if (st.cocoon){ st.cocoon.t -= dt; if (st.cocoon.t <= 0){ st.cocoon = null; st.stun = 0; } }
     if (st.burnT > 0 && !s.dis){ s.burnTick = (s.burnTick || 0) - dt; if (s.burnTick <= 0){ s.burnTick = 0.25; const px = proxyOf(s); HIT_TICK = true; hit(px, BURN_TICK, px.burnSrc); HIT_TICK = false; } }
-    const stunned = st.stun > 0 || !!st.cocoon, mul = (st.slowT > 0 ? 0.4 : st.lslowT > 0 ? 0.8 : 1) * (st.tetherT > 0 ? 0.9 : 1) * (st.iceT > 0 ? 0.9 : 1), rooted = st.root > 0;
+    const stunned = st.stun > 0 || !!st.cocoon, mul = (st.slowT > 0 ? 0.4 : st.lslowT > 0 ? 0.8 : 1) * (st.tdSlowT > 0 ? 0.25 : 1) * (st.tetherT > 0 ? 0.9 : 1) * (st.iceT > 0 ? 0.9 : 1), rooted = st.root > 0;
     if (stunned){ s.pend = null; s.go = null; }
     s.t += dt; s.atk -= dt; if (s.wing > 0){ s.wing -= dt; const jw = s.f, tg2 = foe(jw); if (jw.hp > 0 && tg2.hp > 0 && Math.hypot(tg2.x - s.x, tg2.y - s.y) < 150 && jw.ult < 100) jw.ult = Math.min(100, jw.ult + AURA_FILL * dt); if (tg2.hp > 0 && Math.hypot(tg2.x - s.x, tg2.y - s.y) < 150) jw.jwFeed = 0.1; }  // wings out: Beru's own small aura feeds the bar
     s.t += 0; s.dodge = Math.max(0, s.dodge - dt); s.lunge = Math.max(0, s.lunge - dt);
@@ -6044,7 +6270,7 @@ const JW = (() => {
   }
   // ---- retargeting: an enemy's foe(f) can be a shadow instead of Jin-Woo, so EVERY skill's own geometry hits shadows (hit() on a proxy lands in hurtSol) ----
   const angd = (a, b) => { let d = Math.abs(a - b) % (2 * Math.PI); return d > Math.PI ? 2 * Math.PI - d : d; };
-  const ST_KEYS = ['stun', 'root', 'slowT', 'vulnT', 'tetherT', 'wpT', 'infT', 'drT', 'silT', 'iceT', 'burnT', 'knockT', 'lslowT', 'empT', 'kx', 'ky', 'cocoon', 'zapPara', 'zapZ', 'knockMax', 'burnPh', 'shock'];
+  const ST_KEYS = ['stun', 'root', 'tdSlowT', 'slowT', 'vulnT', 'tetherT', 'wpT', 'infT', 'drT', 'silT', 'iceT', 'burnT', 'knockT', 'lslowT', 'empT', 'kx', 'ky', 'cocoon', 'zapPara', 'zapZ', 'knockMax', 'burnPh', 'shock'];
   function proxyOf(s){
     if (!s.px){ const p0 = Object.create(s.f); s.st = s.st || {};      // status fields live on the soldier: whatever a skill writes to the proxy sticks
       for (const k of ST_KEYS) Object.defineProperty(p0, k, {get: () => s.st[k] || (k === 'cocoon' ? null : 0), set: v => { s.st[k] = v; }, configurable: true, enumerable: true});
@@ -6861,7 +7087,7 @@ const DJ = (() => {
           if (human(f) && keys[KB.dash] && f.dashCd <= 0 && d > 20){ f.dashT = 0.15; f.dashCd = 1.2; F.dash = 0.15; }   // Space still dashes during Feral (toward the enemy)
           if (F.dash > 0){ F.dash -= dt; const s2 = Math.min(Math.max(0, d - reach + 2), 620 * dt); moveSolid(f, Math.min(W - f.r, Math.max(f.r, f.x + Math.cos(a) * s2)), Math.min(H - f.r, Math.max(f.r, f.y + Math.sin(a) * s2))); }
           if (d > reach && !(F.atk > 0)){
-            const s = Math.min(d - reach + 2, f.spd * W_SPD * (f.slowT > 0 ? 0.4 : 1) * (f.sdSlow || 1) * dt);
+            const s = Math.min(d - reach + 2, f.spd * W_SPD * (f.slowT > 0 ? 0.4 : 1) * (f.tdSlowT > 0 ? 0.25 : 1) * (f.sdSlow || 1) * dt);
             moveSolid(f, Math.min(W - f.r, Math.max(f.r, f.x + Math.cos(a) * s)), Math.min(H - f.r, Math.max(f.r, f.y + Math.sin(a) * s))); F.hitT = 0;
           } else if (d <= reach){ F.hitT -= dt;
             if (F.hitT <= 0){ F.hitT = W_EVERY; F.atk = W_ANIM; F.n++;
@@ -7836,7 +8062,7 @@ const MG = (() => {
   const ELE_R = 260, ELE_HALF = 40 * D, ELE_DMG = 5, ELE_SLOW = 4;
   const MD_RANGE = 185, MD_R = 95, MD_CORE = 45, MD_DMG = 9, MD_SLOW = 2.5, MD_DELAY = 0.6, MD_DUR = 1.0;   // same numbers as Toad Drop
   const MAHO_LIFE = 15, MAHO_SPD = 100, MAHO_CD = 4, MAHO_WIND = 0.7, MAHO_R = 100, MAHO_OFF = 50, MAHO_DMG = 8, MAHO_STUN = 0.6;
-  const ST_KEYS = ['stun', 'root', 'slowT', 'vulnT', 'tetherT', 'wpT', 'infT', 'drT', 'silT', 'iceT', 'burnT', 'knockT', 'lslowT', 'empT', 'kx', 'ky', 'cocoon', 'zapPara', 'zapZ', 'knockMax', 'burnPh', 'shock'];
+  const ST_KEYS = ['stun', 'root', 'tdSlowT', 'slowT', 'vulnT', 'tetherT', 'wpT', 'infT', 'drT', 'silT', 'iceT', 'burnT', 'knockT', 'lslowT', 'empT', 'kx', 'ky', 'cocoon', 'zapPara', 'zapZ', 'knockMax', 'burnPh', 'shock'];
   const DIRS = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
   const sums = [], cuts = [], fxs = [];
   let T = 0;
@@ -8084,7 +8310,7 @@ const MG = (() => {
     m.dir = dir8(dx, dy);
     const reach = MAHO_OFF + MAHO_R * 0.6 + (tg.r || 20);
     if (L > reach && !(st.root > 0)){
-      const mul = (st.slowT > 0 ? 0.4 : st.lslowT > 0 ? 0.8 : 1) * (st.mgSlowT > 0 ? 0.5 : 1), s = MAHO_SPD * mul * dt, x0 = m.x, y0 = m.y;
+      const mul = (st.slowT > 0 ? 0.4 : st.lslowT > 0 ? 0.8 : 1) * (st.tdSlowT > 0 ? 0.25 : 1) * (st.mgSlowT > 0 ? 0.5 : 1), s = MAHO_SPD * mul * dt, x0 = m.x, y0 = m.y;
       m.x = clampX(m.x + dx / L * s); m.y = clampY(m.y + dy / L * s); settleMinion(m, x0, y0); m.mv = true;
     } else m.mv = false;
     if (m.slamCd <= 0 && L <= reach + 5){ const a = Math.atan2(dy, dx); m.slam = {t: 0, x: m.x + Math.cos(a) * MAHO_OFF, y: m.y + Math.sin(a) * MAHO_OFF, hit: false}; m.dir = dirA(a); }
@@ -8368,7 +8594,7 @@ const MG = (() => {
     const spend = id => avail(f, id) && f.mgM - KIT[id].cost >= reserve;
     // ---- defence ----
     const burst = (o.djW && d < 140) || (o.lvR && o.lvR.go) || (o.zHold > 0 && d < 320) || (o.fly && o.fly.tx !== undefined && Math.hypot(f.x - o.fly.tx, f.y - o.fly.ty) < 150)
-      || (o.chan && o.chan.key === 'r' && d < 260) || ((o.id === 'gojo' || o.id === 'sukuna') && o.charge > 0 && d < 300);
+      || (o.chan && o.chan.key === 'r' && d < 260) || (tdOn(o) && o.tdT > 0.8 && d < TD_R + 10) || ((o.id === 'gojo' || o.id === 'sukuna') && o.charge > 0 && d < 300);
     if (!easy && burst && knows('burst', 'adv') && go('w', 'e')) return;                         // big burst coming: fluff (nothing touches him for 2s)
     if (hpk < 0.25 && d < 100 && (easy ? Math.random() < 0.3 : true) && go('w', 'e')) return;     // about to die in melee
     if (!easy && (o.lunge || o.djW || o.lvR) && d < SERP_R + 10 && knows('stop', 'basic') && go('e', 'e')) return;   // he committed: coil stops the dive
@@ -8762,7 +8988,7 @@ const COMBOS = {                                   // suggested combos shown in 
   gojo:   ['Q Blue > W Red (Red lands on the slow)', 'Q Blue > auto them back in > W Red > R Purple', 'R Domain (2s stun) > Q Blue > W Red'],
   sukuna: ['Q1 (vulnerable) > Q2 > Q3 (stun) > W dash > Cleave auto', 'E Flames > Space in behind the orbs > W dash > Cleave auto', 'R Shrine > Q1 Q2 Q3 + E inside the walls > W / autos'],
   bakugo: ['E > auto > W > E > auto > Q > E > auto > W (dive)', 'W chip at range > dive when they are slowed', 'R tornado to tank Domain/Purple > click to launch'],
-  todoroki: ['Fire bolt > E Fire Vortex (cocoon) > W Hell Spider (+15% fire)', 'Q Ice Wall (stun) > W Hell Spider > bolts', 'Alternate fire / ice: hold -20..20C for 5s = Phosphor', 'R Flashfire Freeze: chill (slow) > ignite (knock-up)'],
+  todoroki: ['Fire bolt > E Fire Vortex (cocoon) > W Hell Spider (+15% fire)', 'Q Ice Wall (stun) > W Hell Spider > bolts', 'Alternate fire / ice: hold -20..20C for 5s = Phosphor', 'Q Ice Wall (stun) > R ice field, hold > R ignite'],
   zenitsu: ['Q Thunderclap: hold to charge, release to dash through', 'E Sixfold (3 charges) > W Godspeed (2 charges) > E part 2 (free)', 'E (middle = stun) > R Thunder God through them > E part 2 (stun again)'],
   tanjiro: ['Q Waterwheel (knock-up) > E Constant Flux lock-on', 'W Whirlpool into them (knock-up) > E lock-on > autos', 'R Hinokami > Q > E lock-on > auto (knock-up) > E lock-on'],
   midoriya: ['Q Whip (silence) > Q again to zip in > auto auto (knockback)', 'W Smoke > walk in unseen > Q Whip > auto auto', 'Land 3 Air Force (E) > press R in the flash: Gear 2', 'Full ult: R One For All > homing volleys + speed, chase with autos']
@@ -8795,7 +9021,7 @@ const DEMOS = {
     [dP(75), dA, dW(0.3), dC('e'), dW(0.3), dC('w'), dW(1.2)],
     [dP(200), dC('q'), dW(0.5), dC('w'), dW(0.6), dA, dA, dW(0.8)],
     [dP(220), {do:'autos', t:8, max:9}, dW(0.5)],
-    [dP(160), dC('r'), dW(1.8)]
+    [dP(170), dC('q'), dW(0.5), dC('r'), dW(2.7), dC('r'), dW(1.2)]
   ],
   tanjiro: [
     [dP(160), dC('q'), dW(0.45), dC('e'), dW(0.4), dA, dW(0.8)],
@@ -8814,7 +9040,7 @@ function startDemo(i){
   bullets.length = zones.length = beams.length = arcs.length = timers.length = 0;
   OBST = OBST.filter(o => !o.ice);                   // clear leftover ice walls
   Object.assign(player, {cd:{q:0,w:0,e:0}, ch:{}, ult:100, last:null, qst:0, qwin:0, atkCd:0, dashCd:0, aaChain:0,
-    tether:null, gearWin:0, afHits:0, gear:1, ofaT:0, temp:0, tempDir:-1, bandT:0, phosT:0, aaNext:null, lastElem:null, chan:null, hino:false, hinoWin:0, wpT:0, wpN:0, lunge:null, threadN:0, threadT:0, threadReady:false, kuCd:0, zBig:false, zHold:0, zK:null, zSlowT:0, asleep:false, e2:0, zChain:0, howT:-1, fly:null, blueOrb:null, stun:0, silT:0, kx:0, ky:0});
+    tether:null, gearWin:0, afHits:0, gear:1, ofaT:0, temp:0, tempDir:-1, bandT:0, phosT:0, aaNext:null, lastElem:null, chan:null, hino:false, hinoWin:0, wpT:0, wpN:0, lunge:null, threadN:0, threadT:0, threadReady:false, kuCd:0, zBig:false, zHold:0, zK:null, zSlowT:0, asleep:false, e2:0, zChain:0, howT:-1, tdT:-1, fly:null, blueOrb:null, stun:0, silT:0, kx:0, ky:0});
   Object.assign(enemy, {x:W/2+160, y:H/2, hp:enemy.max, stun:0, slowT:0, vulnT:0, tetherT:0, kx:0, ky:0, cocoon:null, burnT:0, iceT:0, knockT:0, inv:0});
   demo = {steps, i:0, t:0, label: (COMBOS[player.id]||[])[i]};
 }
@@ -9248,7 +9474,7 @@ const VFX = (() => {
     cocoon(c, seg, lt, pass){ const f = seg.fx, S = TD.sheets[`vortex_${f.el}_${pass === 'pre' ? 'back' : 'front'}`], X = 101, Y = GY - 6; if (!S || !S.img.complete) return;
       if (pass === 'pre') dummy(c, X, Y); const t = lt - 0.3; if (t < 0) return; const a = cl(t / 0.15, 0, 1) * (1 - cl((lt - (seg.d - 0.4)) / 0.4, 0, 1)); if (a <= 0) return; const sc = 0.52 * (1 + (1 - a) * 0.2), k = Math.floor(lt * S.fps) % S.n;
       c.save(); c.globalAlpha = a; c.drawImage(S.img, k * S.w, 0, S.w, S.h, Math.round(X - S.w * sc / 2), Math.round(Y - S.gy * sc), Math.round(S.w * sc), Math.round(S.h * sc)); c.restore(); },
-    flashcone(c, seg, lt, pass){ if (pass !== 'post') return; spr(c, 'todoroki', 'flash_cone_1', lt - seg.fx.t0, CX + 8, GY - 27, {sc: 0.27}); },
+    flashcone(c, seg, lt, pass){ const t = lt + seg.fx.b, X = CX, Y = GY - 2; if (seg.fx.boom){ if (pass === 'post'){ BX.boom(c, X, Y, 80, lt, 3.7, 0.62, BX.FIRE, 'top'); } else if (pass === 'pre') BX.boom(c, X, Y, 80, lt, 3.7, 0.62, BX.FIRE, 'floor'); return; } if (pass === 'pre') FB.show(c, X, Y, t, 0.36, 'back'); else if (pass === 'post') FB.show(c, X, Y, t, 0.36, 'front'); },
     // ---- Tanjiro ----
     twring(c, seg, lt, pass){ const f = seg.fx, X = CX + (seg.ox || 0), Y = GY - 8 + (seg.oy || 0);
       if (pass === 'pre') spr(c, 'tanjiro', 'ring_wave', lt, X, Y, {sc: 0.62, al: 0.9});
@@ -9272,16 +9498,11 @@ const VFX = (() => {
     bkw(c, seg, lt, pass){ if (pass !== 'post') return; const t = lt - 0.12; if (t < 0) return; const hx = CX + 22, hy = CY + 5, d = Math.min(1, t / 0.3), x = hx + 74 * d, y = hy + 30 * d;
       if (t < 0.08) star(c, hx + 2, hy, 3, ['#ffffff', '#fff6b0', '#ffb030']);
       if (d < 1) spr(c, 'bakugo', 'ap_shot', t, x, y, {sc: 0.9, rot: D45, ax: 36, ay: 5}); else spr(c, 'bakugo', 'ap_hit', t - 0.3, x, y, {sc: 1.1, ax: 9, ay: 9}); },
-    bkboom(c, seg, lt, pass){ if (pass !== 'pre') return; spr(c, 'bakugo', 'blast_boom', lt - 0.05, CX - 12, CY + 14, {sc: 0.9, ax: 20, ay: 20}); spr(c, 'bakugo', 'palm_blast', lt - 0.03, CX - 6, CY + 6, {sc: 0.8, ax: 22, ay: 19, rot: Math.PI + D45}); },
+    bkboom(c, seg, lt, pass){ if (pass !== 'pre') return; if (lt > 0.03) BX.blast(c, CX - 4, CY + 4, Math.PI + D45, 84, 25, lt - 0.03, 0.27, 2.3, 0.55, BX.FIRE); },
     bkr(c, seg, lt, pass){ const f = seg.fx, VS = 0.46, X = CX, Y = GY - 2;                // Howitzer: the game's own tornado (same sheets, same sway), scaled down to fit the viewer
-      if (f.k2 === 'start' || f.k2 === 'hold' || f.k2 === 'charge'){ if (pass !== 'pre') return; const t = lt + (f.k2 === 'hold' ? 0.75 : 0), cc = Math.min(1, t / 2), sc = (1.15 + 0.4 * cc) * VS, amp = (5 + 15 * cc) * VS;
-        if (t < 0.36) spr(c, 'bakugo', 'howitzer_tornado_start', t, X, Y, {sc: 1.25 * VS, ax: 36, ay: 90, al: 0.92});
-        else { const S = FX3.sheets, g = S[t > 1.3 ? 'howitzer_tornado_hot' : 'howitzer_tornado']; if (!g || !g.img || !g.img.complete || !g.img.naturalWidth) return;
-          const k = Math.floor(t * g.fps) % g.n, w = Math.round(g.w * sc), top = Math.round(Y - g.h * sc + 6 * sc), Lf = Math.round(X - w / 2); c.globalAlpha = 0.92;
-          for (let sy = 0; sy < g.h; sy += 2){ const u = 1 - sy / g.h, off = Math.round(amp * 0.75 * Math.min(1, u * 4) * (Math.sin(t * 8 + u * 19) * 0.65 + Math.sin(t * 5.3 - u * 11 + 1.7) * 0.45));
-            c.drawImage(g.img, k * g.w, sy, g.w, 2, Lf + off, top + Math.round(sy * sc), w, Math.ceil(2 * sc) + 1); } c.globalAlpha = 1; } }
+      if (f.k2 === 'start' || f.k2 === 'hold' || f.k2 === 'charge'){ const t = lt + (f.k2 === 'hold' ? 0.75 : 0), cc = Math.min(1, t / 2); if (pass === 'pre'){ HT.paint(c, X, Y, t, cc, 0, VS, 'floor'); HT.paint(c, X, Y, t, cc, 0, VS, 'back'); } else if (pass === 'post') HT.paint(c, X, Y, t, cc, 0, VS, 'front'); }
       else if (f.k2 === 'launch'){ if (pass === 'post'){ const d = ease(lt / 0.45); if (d < 1) spr(c, 'bakugo', 'howitzer_shell', lt, CX + 12 + 80 * d, CY + 4 + 34 * d, {sc: 0.8, rot: D45, ax: 15, ay: 10}); } }
-      else if (f.k2 === 'boom'){ if (pass === 'post') spr(c, 'bakugo', 'howitzer_boom', lt, 108, 60, {sc: 0.75, ax: 54, ay: 60}); } }
+      else if (f.k2 === 'boom'){ if (pass === 'post') { BX.boom(c, 108, 60, 90, lt, 3.1, 0.42, BX.FIRE, 'floor'); BX.boom(c, 108, 60, 90, lt, 3.1, 0.42, BX.FIRE, 'top'); } } }
   };
   // ---------------- demos ----------------
   const SE = {face: 'SE'}, A = (o, ...r) => Object.assign({}, ...r, o);
@@ -9304,7 +9525,7 @@ const VFX = (() => {
       q: () => [A({name: 'q_ice', d: 2.3, fit: 0.58, skill: 'q', fx: {k: 'icewall', t0: 0.2}}, SE)],
       w: () => [A({name: 'w_fire', d: 1.6, fit: 0.58, skill: 'w', fx: {k: 'tend', pal: 'fire', t0: 0.15, seed: 21}}, SE)],
       e: () => [A({name: 'e_vortex', d: 2.0, fit: 0.43, skill: 'e', fx: {k: 'cocoon', el: 'fire'}}, SE), A({name: 'e_vortex', d: 2.0, fit: 0.43, skill: 'e', fx: {k: 'cocoon', el: 'ice'}}, SE)],
-      r: () => [A({name: 'r_flash', d: 2.3, fit: 1.2, skill: 'r', fx: {k: 'flashcone', t0: 0.5}}, SE)]
+      r: () => [0, 1, 2, 3].map(i => A({name: 'r_flash', d: 0.6, fit: 0.6, f0: 0, f1: 5, skill: 'r', fx: {k: 'flashcone', b: i * 0.6}}, SE)).concat([A({name: 'r_flash', d: 1.3, fit: 0.7, f0: 6, f1: 11, skill: 'r', fx: {k: 'flashcone', b: 0, boom: true}}, SE)])
     },
     tanjiro: {
       p: () => [A({name: 'view_thread', d: 2.4, fit: 2.4, skill: 'p'}, SE), A({name: 'view_thread', d: 6, f0: 23, still: true, turn: true, skill: 'p'})],
@@ -9723,7 +9944,7 @@ const INFO = {
     q: ["Channel a line of ice that stuns, slows and leaves a wall behind. Cools you down.", "A wall of ice that rises to meet the sky."],
     w: ["Send jagged tendrils of flame snaking toward the enemy. Enemies caught in more than two tendrils are stunned where they stand.", "A web of flame spreading in every direction."],
     e: ["Hurl a vortex of your last element that traps the target in a stunning cocoon. The next hit breaks it, and hits harder if it matches the element.", "Fire or ice closing around the prey like a cage."],
-    r: ["Channel a cone of freezing air that slows through walls, then ignites in a blast that knocks up and burns.", "Freeze the air, then ignite it in one devastating blast."]
+    r: ["Plant yourself at the heart of a frozen field, hard as the ice around you, while enemies inside are slowed to a crawl and steadily freeze. Press again to ignite it all. The longer the cold builds, the more devastating the blast.", "His mother's ice, then his father's fire, all in one breath."]
   },
   tanjiro: {
     p: ["OPENING THREAD", "Land hits in a row to mark the enemy. Your next auto deals bonus damage and knocks them up.", "Tanjiro Kamado, the Demon Slayer whose keen nose finds the Opening Thread in every fight."],
