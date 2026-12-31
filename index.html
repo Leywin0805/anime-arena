@@ -492,7 +492,7 @@ function makeFighter(id, x, y, team){
           dashT:0, dashCd:0, atkCd:0, inv:0, vx:0, vy:0, aim:0,
           ult:0, shield:0, kx:0, ky:0, cd:id==='zenitsu' ? {q:ZQ_CD,w:0,e:0} : {q:0,w:0,e:0},
           stun:0, slowT:0, infT:0, last:null, charge:0, root:0, ch:id==='zenitsu' ? {q:0} : {},
-          vulnT:0, drT:0, howT:-1, tdT:-1, fly:null, empT:0,
+          vulnT:0, drT:0, howT:-1, tdT:-1, tseq:'', phosT:0, fly:null, empT:0,
           lunge:null, hino:false, hinoWin:0, wpT:0, wpN:0, threadN:0, threadT:0, threadReady:false, kuCd:0};
 }
 const player = makeFighter('gojo', 200, H/2, 'p');
@@ -1516,24 +1516,23 @@ const MIDO_AUTO = 3.0, MIDO_CHAIN = 0.5;          // Midoriya: 2 autos per reset
 const TODO_AUTO = 3, TODO_AUTO_CD = 2.0, BURN_T = 2, BURN_TICK = 0.25, ICE_T = 1;   // fire burns 2s (tiny chip), ice slows 10% for 1s
 const VORTEX_R = 130, VORTEX_HALF = Math.PI/4;   // Vortex: 130px reach, 90 degree cone (fire and ice the same)
 const SPIDER_STEP = 25*Math.PI/180, SPIDER_WANDER = 10*Math.PI/180;   // lanes 25 degrees apart, each wanders at most 10 degrees: no criss-crossing              // Hell Spider: 5 lines 25 degrees apart = 100 degree cone (gaps to step into)
-const HEAT = {auto:3, q:10, w:12, e:6};           // how far each attack moves the temperature
-const TEMP_DRIFT = 8.2;                            // fast enough that drifting through the whole -20..20 band takes < 5s: idling never procs Phosphor
-const PHOS_NEED = 5, PHOS_T = 5, PHOS_BAND = 20, FF_R = 255, FF_HALF = 60*Math.PI/180;   // drift/s; Phosphor: 5s in -20..20C -> 5s buff; Flashfire: 120 degree cone, 300px
-const FROST_T = -75, OVERHEAT_T = 75;             // below -75C: Todoroki is slowed 20%. Above 75C: he burns (2s after he cools back under)
+const PHOS_HALF = 3, PHOS_T = 5, FF_R = 255, FF_HALF = 60*Math.PI/180;   // Phosphor: 3 ice + 3 fire, any order -> 5s buff; a 4th of one element first = start over; Flashfire: 120 degree cone, 300px
 let HIT_ELEM = null, HIT_TICK = false;            // element of the hit being dealt / damage-over-time tick
 function applyElem(tg, elem, src){ if (elem==='fire'){ tg.burnT = BURN_T; tg.burnSrc = src; tg.burnPh = !!(src && src.phosT>0); tg.shock = !!(src && src.id==='zenitsu'); } else if (elem==='ice') tg.iceT = ICE_T; }
-function heat(f, elem, amt){                       // fire raises the temperature (and keeps it rising), ice lowers it (and keeps it falling)
-  f.lastElem = elem;
-  if (f.phosT>0){ f.temp = 0; return; }             // Phosphor: the bar is locked at 0 until it fades
-  f.temp = Math.max(-100, Math.min(100, (f.temp||0) + (elem==='fire' ? amt : -amt)));
-  f.tempDir = elem==='fire' ? 1 : -1; f.lastElem = elem;
+const elemN = (f, c) => { let n = 0; for (const q of f.tseq || '') if (q === c) n++; return n; };   // how many crystals ('I') / flames ('F') are lit
+function heat(f, elem){                            // every attack and ability lights one of its element
+  f.lastElem = elem; if (f.phosT>0) return;        // Phosphor: nothing counts until it fades
+  const c = elem==='fire' ? 'F' : 'I';
+  if (elemN(f, c) >= PHOS_HALF){ f.tseq = ''; return; }   // one too many of the same: the whole set goes out
+  f.tseq = (f.tseq || '') + c;
+  if (f.tseq.length >= PHOS_HALF*2){ f.phosT = PHOS_T; f.tseq = ''; fx.push({x:f.x, y:f.y-f.r-16, t:0.9, txt:'PHOSPHOR'}); }
 }
 const TODO_CONE_R = 220, TODO_CONE_HALF = 15*Math.PI/180, TODO_CONE_SPD = 520;   // auto: long, narrow 30 degree cone that sweeps out at 520/s
 function todoBolt(f){                              // auto: a long 30 degree cone, alternating fire / ice
   const elem = f.aaNext==='ice' ? 'ice' : 'fire'; f.aaNext = elem==='fire' ? 'ice' : 'fire';
   zones.push({kind:'todocone', ph:f.phosT>0, x:f.x, y:f.y, a:f.aim, r: elem==='fire' ? 160 : 175, half: (elem==='fire' ? 8 : 9)*Math.PI/180, front:f.r, t:9, tick:0, src:f, elem, done:false, tg:(AA_OV && AA_OV.f===f) ? AA_OV.t : null,
     color: elem==='fire' ? '#ff7a2a' : '#9fe8ff'});
-  heat(f, elem, HEAT.auto);
+  heat(f, elem);
   if (AA_FORCE && AA_OV && AA_OV.f===f){ const zz = zones[zones.length-1], t0 = AA_OV.t; zz.done = true; HIT_ELEM = elem; hit(t0, TODO_AUTO, f); HIT_ELEM = null; applyElem(t0, elem, f); }   // an auto that lands always hits
   f.kx -= Math.cos(f.aim)*300; f.ky -= Math.sin(f.aim)*300;   // small hop backwards with every shot
 }
@@ -1584,7 +1583,7 @@ function vortex(f, a){                             // E: short, very narrow cone
   const elem = f.lastElem || 'fire', fire = elem==='fire';
   const half = VORTEX_HALF, R = VORTEX_R;   // fire: same cone as Bakugo's Grenade (130px, 90 degrees)
   arcs.push({x:f.x, y:f.y, off:f.r, a, r:R, t:0.25, h:half, c: elem==='fire' ? '#ff7a2a' : '#9fe8ff'});
-  heat(f, elem, HEAT.e);
+  heat(f, elem);
   const tg = foe(f), d = Math.hypot(tg.x-f.x, tg.y-f.y);
   let da = Math.abs(Math.atan2(tg.y-f.y, tg.x-f.x) - a); if (da > Math.PI) da = 2*Math.PI - da;
   if (tg.hp>0 && tg.inv<=0 && d < R+tg.r && da < (fire ? half : half + Math.atan2(tg.r, Math.max(d,1)))){
@@ -2414,8 +2413,8 @@ const IC = (() => {
   }
   const rise = t => t <= 0 ? 0 : t < 0.07 ? 1.18 * t / 0.07 : t < 0.15 ? 1.18 - 0.18 * (t - 0.07) / 0.08 : 1;       // shoots up past its height, then settles
   const MELT = 0.45, HOLD = 1.0;
-  let walls = [], hits = [], live = new Map(), coc = new Map(), seen = new WeakSet(), last = 0;
-  function reset(){ walls = []; hits = []; live = new Map(); coc = new Map(); }
+  let walls = [], hits = [], cones = [], live = new Map(), coc = new Map(), seen = new WeakSet(), last = 0;
+  function reset(){ walls = []; hits = []; cones = []; live = new Map(); coc = new Map(); }
   const now = () => typeof _pnow === 'function' ? _pnow() : performance.now(), R = SJ.kit.rnd;
   // ---- shards, snow, mist ----
   function shards(x, y, z, n, v, p){ const G = GP[p]; for (let i = 0; i < n; i++){ const a = R() * TAU, q = v * (0.3 + R()); SJ.kit.part({k: 5, x: x + (R() - 0.5) * 12, y: y + (R() - 0.5) * 8, z: z * R(), vx: Math.cos(a) * q, vy: Math.sin(a) * q, vz: 40 + R() * v * 1.2, g: 520, s: 3 + R() * 4.5, c: G[1 + i % 2], c2: G[0], r: R() * 6, life: 0.4 + R() * 0.4}); } }
@@ -2429,6 +2428,14 @@ const IC = (() => {
     for (const q of [-1, 1]){ const w = 11 + 15 * k + 6 * hash(n + q + 9); add((hash(n + q + 12) - 0.5) * 14, q * w, (16 + 27 * k) * (0.75 + 0.5 * hash(n + q + 14)), c * 0.35 - s * q * 0.75, 0.05 + 0.04 * hash(n + q)); }   // little ones at the sides, leaning out
     return L;
   }
+  // his ice auto: the same crystals, small at his feet and taller toward the tip, breaking out of the ground as the hit travels, filling exactly the cone
+  const C_HOLD = 0.3, C_MELT = 0.32;
+  function coneSpikes(z, id){
+    const c = Math.cos(z.a), s = Math.sin(z.a), tn = Math.tan(z.half), L = [], add = (d, off, h, lean, n) => L.push({x: z.x + c * d - s * off, y: z.y + s * d + c * off, h, lean, d, dl: Math.max(0, (d - 14) / TODO_CONE_SPD) + 0.02 * hash(n)});
+    for (let i = 0, d = 24; d < z.r - 4; i++, d += 14){ const k = d / z.r, w = d * tn, n = id * 31 + i * 7; add(d, (hash(n) - 0.5) * w * 0.7, (16 + 40 * k) * (0.8 + 0.4 * hash(n + 3)), c * 0.45 + (hash(n + 5) - 0.5) * 0.35, n + 1);
+      for (const q of [-1, 1]) if (k > 0.25) add(d + (hash(n + q + 12) - 0.5) * 9, q * w * (0.72 + 0.25 * hash(n + q + 9)), (8 + 17 * k) * (0.75 + 0.5 * hash(n + q + 14)), c * 0.35 - s * q * 0.75, n + q + 20); }
+    return L;
+  }
   let ids = 0;
   function frame(){
     const t = now(), dt = Math.min(0.05, Math.max(0, (t - last) / 1000)); last = t;
@@ -2436,11 +2443,16 @@ const IC = (() => {
       if (z.kind === 'icewall'){ walls.push({z, t: 0, id: ++ids, x: z.x, y: z.y, a: z.a, hit: false, p: z.src.phosT > 0 ? 'phos' : 'ice'}); SJ.kit.snd('iceUp', z.x, z.y); }
       else if (z.kind === 'flashfreeze'){ const p = z.ph ? 'phos' : 'ice'; SJ.kit.snd('iceUp', z.x, z.y); for (const [d, a] of [[90, -0.5], [90, 0.5], [175, 0], [190, -0.75], [190, 0.75]]){ const x = z.x + Math.cos(z.a + a) * d, y = z.y + Math.sin(z.a + a) * d; crack(x, y, 60, p, 1.6); frost(x, y, 60, 12, p); } }
       else if (z.kind === 'ffboom'){ const p = z.src.phosT > 0 ? 'phos' : 'ice'; for (let i = 0; i < 9; i++){ const d = 50 + 180 * R(), a = z.a + (R() - 0.5) * 1.7; shards(z.x + Math.cos(a) * d, z.y + Math.sin(a) * d, 40, 5, 190, p); } SJ.kit.snd('iceBreak', z.x, z.y); }
-      else if (z.kind === 'todocone' && z.elem === 'ice') for (let i = 1; i < 4; i++) frost(z.x + Math.cos(z.a) * z.r * i * 0.27, z.y + Math.sin(z.a) * z.r * i * 0.27, 12 + i * 5, 4, z.ph ? 'phos' : 'ice'); }
+      else if (z.kind === 'todocone' && z.elem === 'ice' && cones.push({z, t: 0, p: z.ph ? 'phos' : 'ice', L: coneSpikes(z, ++ids), n: 0, hit: false, sh: false})) for (let i = 1; i < 4; i++) frost(z.x + Math.cos(z.a) * z.r * i * 0.27, z.y + Math.sin(z.a) * z.r * i * 0.27, 12 + i * 5, 4, z.ph ? 'phos' : 'ice'); }
     for (const w of walls){ w.t += dt;
       if (w.z.hitDone && !w.hit){ w.hit = true; const f = foe(w.z.src), x = f.x, y = f.y, L = []; for (let i = 0; i < 15; i++){ const a = i / 15 * TAU + (hash(i + w.id) - 0.5) * 0.3, r = 25 + 17 * hash(i * 3 + w.id), back = Math.sin(a) < 0.15; L.push({x: x + Math.cos(a) * r, y: y + Math.sin(a) * r * 0.9, h: (back ? 66 : 26) * (0.75 + 0.6 * hash(i * 5 + w.id)), lean: Math.cos(a) * 0.8, dl: 0.03 + 0.05 * hash(i + 40)}); }
         hits.push({x, y, L, t: 0, p: w.p, sh: false}); crack(x, y, 92, w.p, 2); SJ.kit.burst(x, y, 26, 1, GP[w.p]); shards(x, y, 20, 14, 210, w.p); frost(x, y, 60, 16, w.p); JZ.kick(x, y, 6); SJ.kit.snd('iceBreak', x, y); } }
     walls = walls.filter(w => w.t < 3);
+    for (const o of cones){ o.t += dt; const z = o.z, fr = Math.min(z.r, 14 + TODO_CONE_SPD * o.t), at = d => [z.x + Math.cos(z.a) * d, z.y + Math.sin(z.a) * d];
+      while (o.n < 3 && fr > 50 + o.n * 50){ const [x, y] = at(50 + o.n * 50); crack(x, y, 15 + o.n * 6, o.p, 0.9); shards(x, y, 10, 3, 120, o.p); o.n++; }
+      if (z.done && !o.hit){ const tg = z.tg || foe(z.src); if (!tg) o.hit = true; else if (fr >= Math.min(z.r, Math.hypot(tg.x - z.x, tg.y - z.y)) - 8){ o.hit = true; shards(tg.x, tg.y, 26, 11, 170, o.p); frost(tg.x, tg.y, 22, 5, o.p); } }
+      if (!o.sh && o.t > z.r / TODO_CONE_SPD + C_HOLD){ o.sh = true; for (const q of o.L) if (q.h > 20) shards(q.x, q.y, q.h * 0.8, 1, 70, o.p); } }
+    cones = cones.filter(o => o.t < o.z.r / TODO_CONE_SPD + C_HOLD + C_MELT + 0.1);
     const cur = new Set();
     for (const o of OBST) if (o.ice && o.owner && o.owner.id === 'todoroki'){ cur.add(o); let e = live.get(o);
       if (!e){ let w = null, d = 1e9; for (const q of walls) if (q.z.src === o.owner){ const c = Math.cos(q.a), s = Math.sin(q.a), dx = o.x - q.x, dy = o.y - q.y, off = Math.abs(-dx * s + dy * c); if (off < 3 && dx * c + dy * s > 0 && q.t < d){ d = q.t; w = q; } }
@@ -2457,10 +2469,12 @@ const IC = (() => {
     const each = (L, t, m, p) => { for (const q of L) push({y: q.y, fn: () => spike(q.x, q.y, q.h, q.lean, p, rise(t - q.dl), m)}); };
     for (const [o, e] of live) if (OBST.includes(o)) each(e.L, e.t, cl(1 - o.ttl / MELT, 0, 1), e.p);
     for (const h of hits) each(h.L, h.t, cl((h.t - HOLD) / MELT, 0, 1), h.p);
+    for (const o of cones) for (const q of o.L) push({y: q.y, fn: () => spike(q.x, q.y, q.h, q.lean, o.p, rise(o.t - q.dl), cl((o.t - q.dl - C_HOLD) / C_MELT, 0, 1))});   // the wave melts in the order it rose
   }
   function ground(){                                                                                            // cold light under the ice (screen space, called by SJ.under)
     ctx.globalCompositeOperation = 'lighter'; const K = SJ.kit;
     for (const [o, e] of live) K.glow(K.sx(o.x), K.sy(o.y) - 8, 34, GP[e.p][2], 0.3 * cl(o.ttl / MELT, 0, 1) + 0.7 * Math.max(0, 1 - e.t / 0.25), TILT);
+    for (const o of cones) for (let i = 1; i < 6; i++){ const d = o.z.r * i / 5.6, u = o.t - (d - 14) / TODO_CONE_SPD; if (u > 0) K.glow(K.sx(o.z.x + Math.cos(o.z.a) * d), K.sy(o.z.y + Math.sin(o.z.a) * d) - 6, 14 + i * 4, GP[o.p][2], (0.22 + 0.6 * Math.max(0, 1 - u / 0.2)) * cl((C_HOLD + C_MELT - u) / C_MELT, 0, 1), TILT); }
     for (const h of hits) K.glow(K.sx(h.x), K.sy(h.y), 84, GP[h.p][2], 0.5 * cl((HOLD + MELT - h.t) / MELT, 0, 1), TILT);
     ctx.globalCompositeOperation = 'source-over';
   }
@@ -2868,6 +2882,7 @@ function tdBoom(f){                                  // everything still inside 
   zones.push({kind:'tdboom', x:f.x, y:f.y, r:R, c, ph:f.phosT > 0, t:0.5, tick:0, src:f, color:'#ff7a2a'});
   play3(f, 'r_flash', null, {t0:0.6}); damageArea(f.x, f.y, R, 999);
   for (const tg of aaCands(f)) if (!(tg.inv > 0) && Math.hypot(tg.x - f.x, tg.y - f.y) < R + tg.r){ hit(tg, dmg, f); if (tg.hp > 0){ applyElem(tg, 'fire', f); applyElem(tg, 'ice', f); } }
+  heat(f, 'fire');
 }
 function updateTodoR(f, dt){
   if (!tdOn(f)) return;
@@ -3160,19 +3175,19 @@ const SKILLS = {
     auto: {dmg: TODO_AUTO + BURN_TICK*4, cd: TODO_AUTO_CD},   // admin table: bolt + half the time a little burn
     amp: 1.05, ampNote: 'phosphor',
     // Q: Heaven-Piercing Ice Wall (medium channel): line of ice, low dmg + 0.8s stun + ice slow, leaves a 2s wall
-    q:{name:'Heaven-Piercing Ice Wall', hud:'Ice Wall', cd:10, est:6, chan:0.3, cast(f,a){ iceWall(f, a); heat(f, 'ice', HEAT.q); }},
+    q:{name:'Heaven-Piercing Ice Wall', hud:'Ice Wall', cd:10, est:6, chan:0.3, cast(f,a){ iceWall(f, a); heat(f, 'ice'); }},
     // W: Hell Spider (0.3s channel): 5 slow jagged lines of fire across a 100 degree cone (gaps to step between); burn
     w:{name:'Hell Spider', cd:9, est:4*5, chan:0.3, cast(f,a){
       const grp = {hits:0};                          // 3+ lines on the same target = 0.8s stun
       for (let i=0;i<5;i++){ const base = a + (i-2)*SPIDER_STEP;
         proj(f, base, {spd:850, r:8, dmg:4, life:1.9, elem:'fire', ghost:true, snake:{base, jt:0, sgn:Math.sign(i-2)}, trail:[], ph:f.phosT>0, color:'#ff6a00',
           onHit: tg => { applyElem(tg, 'fire', f); if (++grp.hits === 3 && tg.inv<=0){ tg.stun = Math.max(tg.stun, 0.8); fx.push({x:tg.x, y:tg.y-tg.r-14, t:0.7, txt:'STUNNED'}); } }}); }
-      heat(f, 'fire', HEAT.w);
+      heat(f, 'fire');
     }},
     // E: Vortex: element of the last attack. Lands -> 2s fire/ice cocoon (stun, tiny chip). Next hit breaks it, same element +15%
     e:{name:'Flame Vortex / Ice Tomb', label:f => f.lastElem==='ice' ? 'Ice Tomb' : 'Flame Vortex', cd:6, est:2, chan:0, cast(f,a){ vortex(f, a); }},   // instant
     // R: ice field around him (90% slow, steady damage); he is rooted and takes 70% less. R again, 3 s or a stun: it ignites, harder the longer it was held
-    r:{name:'Flashfreeze Heatwave', hud:'Flashfreeze', label:f => tdOn(f) ? 'IGNITE' : 'Flashfreeze', chan:0, cast(f){ tdStart(f); }}
+    r:{name:'Flashfreeze Heatwave', hud:'Flashfreeze', label:f => tdOn(f) ? 'IGNITE' : 'Flashfreeze', chan:0, cast(f){ tdStart(f); heat(f, 'ice'); }}
   },
   naruto: {
     // Passive Kurama's Chakra: below 15% HP (once per match) speed boost and heal to 30%. Q Rasenshuriken | W Shadow Clone Jutsu | E Summoning Jutsu | R Kurama Mode
@@ -3793,11 +3808,10 @@ function botOffense(f, o, dist, ea){
     return;
   }
   if (f.id==='todoroki'){
-    // build: keep distance and steer the temperature into -20..20C until Phosphor procs
+    // build: keep distance and keep ice and fire level until Phosphor procs
     // Phosphor: cash in. Combos: Q stun > W > bolts | E cocoon > same element (+15%) | R on a slowed / stunned target
-    const lead = Math.atan2(o.y + o.vy*0.3 - f.y, o.x + o.vx*0.3 - f.x), t = f.temp||0, ph = f.phosT>0;
-    const heading = t + (f.tempDir||-1)*TEMP_DRIFT*1.5;   // where the temperature will be in a moment
-    const wantIce = heading > 10, wantFire = heading < -10;
+    const lead = Math.atan2(o.y + o.vy*0.3 - f.y, o.x + o.vx*0.3 - f.x), ph = f.phosT>0;
+    const wantIce = elemN(f, 'I') < PHOS_HALF, wantFire = elemN(f, 'F') < PHOS_HALF;   // never a 4th of one element
     if (diver(o)){                                 // vs Sukuna: stay far away, damage with abilities; autos only when he's on top of him
       if (f.ult>=100 && dist < TD_R - 60 && (softened(o) || dist < 110) && castSkill(f,'r',ea)) return;
       if (o.stun>0.25 && !o.cocoon && dist < (f.lastElem==='ice' ? VORTEX_R : 130) + o.r && castSkill(f,'e',ea)) return;   // stunned: cocoon him (goes through my wall)
@@ -3815,7 +3829,7 @@ function botOffense(f, o, dist, ea){
     }
     if (wantIce && dist < (diver(o) ? 220 : 320) && castSkill(f,'q',lead)) return;   // cool down (and keep them off me); vs a diver wait till he comes in
     if (wantFire && dist < 440 && castSkill(f,'w',lead)) return;               // warm up (and zone them)
-    if (!diver(o) && dist < 140 && castSkill(f,'e',ea)) return;                // too close: try to cocoon them and walk away
+    if (!diver(o) && dist < 140 && (f.lastElem==='ice' ? wantIce : wantFire) && castSkill(f,'e',ea)) return;                // too close: try to cocoon them and walk away
     return;
   }
   if (f.id==='midoriya'){
@@ -4563,15 +4577,8 @@ function update(dt){
     if (f.cocoon){ f.cocoon.t -= dt; f.cocoon.tick -= dt;               // cocoon: stunned, tiny chip
       if (f.cocoon.tick<=0){ f.cocoon.tick = 0.25; HIT_TICK = true; hit(f, 0.125, f.cocoon.src); HIT_TICK = false; }
       if (f.cocoon && f.cocoon.t<=0) f.cocoon = null; }
-    if (f.id==='todoroki'){                           // temperature never sits still; Phosphor for 5s in -20..20C
-      if (f.temp > OVERHEAT_T){ f.burnT = BURN_T; f.burnSrc = null; f.overheat = true; f.shock = false; }   // overheating: burns himself; 2s countdown starts once back under 75C
-      else f.overheat = false;
-      f.frost = f.temp < FROST_T;                     // frostbite: slowed 20% while below -75C
-      if (f.phosT>0){ f.phosT -= dt; f.bandT = 0; f.temp = 0; }   // Phosphor: locked at 0C until it fades
-      else f.temp = Math.max(-100, Math.min(100, (f.temp||0) + (f.tempDir||-1)*TEMP_DRIFT*dt));
-      if (f.phosT>0){ /* Phosphor active: no build-up */ }
-      else if (Math.abs(f.temp) <= PHOS_BAND){ f.bandT = (f.bandT||0) + dt; if (f.bandT >= PHOS_NEED){ f.phosT = PHOS_T; f.bandT = 0; fx.push({x:f.x, y:f.y-f.r-16, t:0.9, txt:'PHOSPHOR'}); } }
-      else f.bandT = 0;
+    if (f.id==='todoroki'){
+      if (f.phosT>0) f.phosT -= dt;
     }
     if (f.silT>0) f.silT -= dt; if (f.tetherT>0) f.tetherT -= dt; if (f.gearWin>0) f.gearWin -= dt; if (f.ofaT>0){ f.ofaT -= dt; f.ofaShotT -= dt; if (f.ofaShotT<=0 && f.ofaT>0 && f.stun<=0 && !f.fly){ ofaVolley(f); f.ofaShotT = 2; } }
     if (f.aaChain===1){ f.aaChainT -= dt; if (f.aaChainT<=0){ f.aaChain = 0; f.atkCd = Math.max(f.atkCd, autoCd(f) - MIDO_CHAIN); } }   // missed the 2nd auto: normal reset
@@ -4897,9 +4904,9 @@ function hud(){
   if (MP.mode === '1v1') HB.bar(player,16,16,300,22,'#3aa0ff',PROF.alias ? PROF.alias.toUpperCase()+' ('+ROSTER[player.id].name.toUpperCase()+')' : ROSTER[player.id].name.toUpperCase());
   if (MP.mode === '1v1') HB.bar(enemy,SW-316,16,300,22,'#ff4d4d',ROSTER[enemy.id].name.toUpperCase());
   [[player,16,'left'],[enemy,SW-16,'right']].forEach(([f,x,al]) => {      // Midoriya gear / Todoroki temperature status
-    if (f.id==='todoroki'){
-      ctx.textAlign = al; ctx.font = 'bold 11px monospace'; ctx.fillStyle = f.phosT>0 ? '#ffe9a0' : (f.temp||0) > 10 ? '#ff9a7a' : (f.temp||0) < -10 ? '#9fd0ff' : '#ffffff';
-      ctx.fillText('TEMP '+Math.round(f.temp||0)+'C'+(f.phosT>0 ? '  PHOSPHOR '+f.phosT.toFixed(1)+'s' : ''), x, 50); ctx.textAlign = 'center'; return;
+    if (f.id==='todoroki'){                        // you have the crystals over your skills; this shows the other player's
+      if (f!==player) drawElemPips(f, x + (al==='left' ? 62 : -62), 54, 0.8);
+      return;
     }
     if (f.id==='zenitsu'){
       ctx.textAlign = al; ctx.font = 'bold 11px monospace'; ctx.fillStyle = f.asleep ? '#dfe6ff' : '#ffe066';
@@ -4958,7 +4965,7 @@ function hud(){
   }
   if (admin) drawAdmin();
   if (player.id==='midoriya') drawGearBadge(player, SW/2 - 158 - 72, SH-90);   // gear lives here, the ult lives in R
-  if (player.id==='todoroki') drawTempBar(player, SW/2 - 158, SH-112, 316);
+  if (player.id==='todoroki') drawElemPips(player, SW/2, SH-110, 1.25);
   // skill slots: Q W E R with cooldown seconds, charge pips, stage windows and ult %
   if (player.id==='megumi') MG.slots(player); else   // Megumi: set / shikigami slots + Shadow Meter
   ['Q','W','E','R'].forEach((k,i) => {
@@ -5704,6 +5711,7 @@ const TD = (() => {
       at(hx + Math.cos(c.a) * front, hy + Math.sin(c.a) * front, () => { ctx.globalAlpha = al; ctx.translate(0, -28); ctx.rotate(Math.atan2(Math.sin(c.a) * TILT, Math.cos(c.a)));
         ctx.drawImage(f.img, k * f.w, 0, f.w, f.h, -(f.w - 9) * sc, -f.h * sc / 2, f.w * sc, f.h * sc); });
     } else {
+      return;                                            // IC draws it, with his Q's crystals
       const f = F('ice_cone_' + ai8(c.a), c.ph); if (!f || !f.img.complete) return; const k = fi(f, c.t, false), sc = c.R * CAM_Z / 110;
       at(hx, hy, () => ctx.drawImage(f.img, k * f.w, 0, f.w, f.h, Math.round(-f.ox * sc), Math.round(-f.oy * sc), f.w * sc, f.h * sc));
     }
@@ -8777,68 +8785,30 @@ function drawCog(cx, cy, r, col){                  // gear wheel
   for (let i=0;i<16;i++){ const a = i*Math.PI/8, rr = i%2 ? r*0.72 : r; ctx.lineTo(cx+Math.cos(a)*rr, cy+Math.sin(a)*rr); }
   ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.arc(cx, cy, r*0.5, 0, 7); ctx.fill();
 }
-function drawPhosphorX(x, y, w, h, left){          // a wide burning X over the bar: white flames on the left, red on the right
-  const T = performance.now()/1000, H = 54, top = y + h/2 - H/2, mid = x + w/2;
-  ctx.save();
-  ctx.globalAlpha = 0.35 + 0.15*Math.sin(T*9);       // the bar glows
-  const g = ctx.createLinearGradient(x, 0, x+w, 0); g.addColorStop(0, '#ffffff'); g.addColorStop(0.5, '#ffe9a0'); g.addColorStop(1, '#ff2a1a');
-  ctx.fillStyle = g; ctx.fillRect(x-4, top, w+8, H);
-  ctx.globalAlpha = 1;
-  const N = 34;
-  for (const [x0, y0, x1, y1] of [[x, top, x+w, top+H], [x, top+H, x+w, top]]){   // thick glowing strokes so the X reads
-    const sg = ctx.createLinearGradient(x0, 0, x1, 0); sg.addColorStop(0, '#ffffff'); sg.addColorStop(0.5, '#ffd27a'); sg.addColorStop(1, '#ff2a1a');
-    ctx.strokeStyle = sg; ctx.lineCap = 'round'; ctx.lineWidth = 7; ctx.globalAlpha = 0.95;
-    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.globalAlpha = 1;
-  }
-  for (const [x0, y0, x1, y1] of [[x, top, x+w, top+H], [x, top+H, x+w, top]]){   // the two strokes of the X
-    for (let i=0;i<=N;i++){
-      const t = i/N, fx0 = x0 + (x1-x0)*t, fy0 = y0 + (y1-y0)*t;
-      const fl = 0.6 + 0.4*Math.sin(T*14 + i*1.7) + 0.25*Math.sin(T*23 + i*3.1);   // flicker
-      const fh = 6 + 7*fl, fw = 3.2 + 1.5*fl;
-      const white = fx0 < mid;
-      ctx.fillStyle = white ? (i%2 ? '#ffffff' : '#d6f2ff') : (i%2 ? '#ff2a1a' : '#ff8a3a');
-      ctx.beginPath();                                 // a little flame licking upward
-      ctx.moveTo(fx0 - fw, fy0 + 2);
-      ctx.quadraticCurveTo(fx0 - fw*0.6, fy0 - fh*0.5, fx0 + Math.sin(T*10+i)*1.5, fy0 - fh);
-      ctx.quadraticCurveTo(fx0 + fw*0.6, fy0 - fh*0.5, fx0 + fw, fy0 + 2);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = white ? 'rgba(160,220,255,.9)' : 'rgba(255,230,120,.9)';   // hot core
-      ctx.beginPath(); ctx.arc(fx0, fy0 - fh*0.25, fw*0.45, 0, 7); ctx.fill();
-    }
-  }
+const PIPS = new WeakMap();
+function drawElemPips(f, x, y, S){                // 3 crystals + 3 flames, each lights up as he uses that element: all six = Phosphor
+  const T = performance.now()/1000, ph = f.phosT>0, n = {I: ph ? PHOS_HALF : elemN(f, 'I'), F: ph ? PHOS_HALF : elemN(f, 'F')}; let m = PIPS.get(f); if (!m) PIPS.set(f, m = {I:0, F:0, on:{}, brk:-9, old:null, ph:false});
+  if (n.I < m.I || n.F < m.F){ if (!m.ph){ m.brk = T; m.old = {I:m.I, F:m.F}; } m.on = {}; }     // wiped
+  if (ph && !m.ph) m.lit = T;
+  for (const k of ['I', 'F']) for (let i = m[k]; i < n[k]; i++) m.on[k+i] = T; m.I = n.I; m.F = n.F; m.ph = ph;
+  const b = (T - m.brk)/0.45, broke = b >= 0 && b < 1, left = ph ? Math.min(1, f.phosT/PHOS_T) : 0;
+  ctx.save(); ctx.translate(x + (broke ? Math.sin(T*70)*3*(1-b) : 0), y); ctx.scale(S, S);
+  ctx.fillStyle = 'rgba(11,21,48,.55)'; ctx.beginPath(); ctx.roundRect(-68, -12, 136, 24, 8); ctx.fill();
+  if (ph){                                         // Phosphor: the whole bar burns teal, with a white flash the moment it lights
+    const fl = Math.max(0, 1 - (T - (m.lit||0))/0.35), pu = 0.8 + 0.2*Math.sin(T*8), end = f.phosT < 1 ? 0.55 + 0.45*Math.sin(T*22) : 1; ctx.save(); ctx.globalAlpha = end;
+    ctx.shadowColor = '#4fe0c8'; ctx.shadowBlur = 16*pu + 22*fl; const g = ctx.createLinearGradient(0, -12, 0, 12); g.addColorStop(0, '#a9fbe8'); g.addColorStop(0.45, '#2fcdb4'); g.addColorStop(1, '#0b6a6c'); ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(-68, -12, 136, 24, 8); ctx.fill(); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#f1fffb'; ctx.lineWidth = 1.6; ctx.stroke(); ctx.clip(); const sx = ((T*0.9) % 1)*200 - 100, sh = ctx.createLinearGradient(sx-22, 0, sx+22, 0); sh.addColorStop(0, 'rgba(255,255,255,0)'); sh.addColorStop(0.5, 'rgba(255,255,255,.55)'); sh.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = sh; ctx.fillRect(-68, -12, 136, 24);
+    if (fl > 0){ ctx.globalAlpha = fl; ctx.fillStyle = '#ffffff'; ctx.fillRect(-68, -12, 136, 24); } ctx.restore(); }
+  for (let i = 0; i < PHOS_HALF*2; i++){ const ice = i < PHOS_HALF, k = ice ? 'I' : 'F', j = ice ? PHOS_HALF - 1 - i : i - PHOS_HALF, on = j < n[k], gone = broke && !on && j < m.old[k], a = on ? (T - (m.on[k+j] || 0))/0.3 : 1, pop = a >= 0 && a < 1 ? 1 + 0.7*(1-a)*(1-a) : 1;     // they fill from the middle outward
+    ctx.save(); ctx.translate((i - PHOS_HALF + 0.5)*19 + (ice ? -4 : 4), gone ? b*b*9 : 0); ctx.scale(pop, pop);
+    if (on){ const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 14); g.addColorStop(0, ph ? 'rgba(241,255,251,.9)' : ice ? 'rgba(110,205,255,.8)' : 'rgba(255,130,40,.8)'); g.addColorStop(1, ph ? 'rgba(169,251,232,0)' : ice ? 'rgba(110,205,255,0)' : 'rgba(255,130,40,0)'); ctx.fillStyle = g; ctx.fillRect(-14, -14, 28, 28); }
+    const shape = q => { ctx.beginPath(); if (ice){ ctx.moveTo(0, -8*q); ctx.lineTo(5*q, -2*q); ctx.lineTo(3.5*q, 7*q); ctx.lineTo(-3.5*q, 7*q); ctx.lineTo(-5*q, -2*q); } else { const s = on ? Math.sin(T*11 + i)*0.9 : 0; ctx.moveTo(s, -9*q); ctx.quadraticCurveTo(6.5*q, -1*q, 4.5*q, 4*q); ctx.quadraticCurveTo(0, 10*q, -4.5*q, 4*q); ctx.quadraticCurveTo(-6*q, -1*q, -1.5*q, -3*q); } ctx.closePath(); };
+    shape(1.28); ctx.fillStyle = ph ? '#0b5a5c' : '#0b1530'; ctx.fill(); shape(1); ctx.fillStyle = ph ? '#8ff5e0' : on ? (ice ? '#5cc0f5' : '#ff7a2a') : '#27345a'; ctx.fill(); if (on){ shape(0.5); ctx.fillStyle = ph ? '#ffffff' : ice ? '#f2fdff' : '#ffe48a'; ctx.fill(); }
+    if (gone){ shape(1); ctx.globalAlpha = 1 - b; ctx.fillStyle = '#c9d3ea'; ctx.fill(); }
+    ctx.restore(); }
+  if (ph){ ctx.fillStyle = '#0b1530'; ctx.fillRect(-58, -18, 116, 4); ctx.fillStyle = '#a9fbe8'; ctx.fillRect(-57*left, -17, 114*left, 2); }     // time left
+  else if (f===player){ const fire = f.aaNext!=='ice'; ctx.fillStyle = '#0b1530'; ctx.beginPath(); ctx.arc(-78, 0, 7, 0, 7); ctx.fill(); ctx.fillStyle = fire ? '#ff7a2a' : '#9fe8ff'; ctx.beginPath(); ctx.arc(-78, 0, 4.5, 0, 7); ctx.fill(); }     // the dot: which element his next auto is
   ctx.restore();
-}
-function drawTempBar(f, x, y, w){                 // Todoroki: -100C ... 0 ... 100C, Phosphor band -20..20, danger past +-75
-  const t = f.temp||0, h = 9, px = v => x + (v+100)/200*w;
-  const g = ctx.createLinearGradient(x, 0, x+w, 0);
-  g.addColorStop(0, '#2a7bff'); g.addColorStop(0.45, '#cfe9ff'); g.addColorStop(0.5, '#ffffff'); g.addColorStop(0.55, '#ffd9c0'); g.addColorStop(1, '#ff3b1f');
-  ctx.fillStyle = '#0b1530'; ctx.fillRect(x-2, y-2, w+4, h+4);
-  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = '#7fd8ff'; ctx.fillRect(x, y, px(FROST_T)-x, h);                     // frostbite zone: light blue
-  ctx.fillStyle = '#ff2a2a'; ctx.fillRect(px(OVERHEAT_T), y, x+w-px(OVERHEAT_T), h);   // overheat zone: bright red
-  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px(FROST_T), y-1); ctx.lineTo(px(FROST_T), y+h+1); ctx.moveTo(px(OVERHEAT_T), y-1); ctx.lineTo(px(OVERHEAT_T), y+h+1); ctx.stroke();
-  ctx.strokeStyle = f.phosT>0 ? '#ffe9a0' : '#7dffa8'; ctx.lineWidth = 2; ctx.strokeRect(px(-PHOS_BAND), y-1, px(PHOS_BAND)-px(-PHOS_BAND), h+2);   // Phosphor band
-  ctx.fillStyle = '#111'; ctx.beginPath(); ctx.moveTo(px(t), y+h+1); ctx.lineTo(px(t)-5, y+h+7); ctx.lineTo(px(t)+5, y+h+7); ctx.closePath(); ctx.fill();
-  if (!(f.phosT>0)){                               // which way it's heading: chevrons running off the marker
-    const dir = (f.tempDir||-1) > 0 ? 1 : -1, ph = (performance.now()/250) % 1;
-    ctx.fillStyle = dir > 0 ? '#ff5a3a' : '#3aa8ff';
-    for (let i=0;i<3;i++){ const cxp = px(t) + dir*(10 + (i+ph)*9); if (cxp < x || cxp > x+w) continue;
-      ctx.globalAlpha = 1 - (i+ph)/3.2; ctx.beginPath(); ctx.moveTo(cxp + dir*5, y+h/2); ctx.lineTo(cxp - dir*2, y-3); ctx.lineTo(cxp - dir*2, y+h+3); ctx.closePath(); ctx.fill(); }
-    ctx.globalAlpha = 1;
-  }
-  ctx.fillStyle = '#fff'; ctx.fillRect(px(t)-1.5, y-3, 3, h+6);
-  ctx.textBaseline = 'middle'; ctx.font = 'bold 10px monospace';
-  const ly = f.phosT>0 ? y-38 : y-9;               // labels sit above the flames during Phosphor
-  ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
-  const arrow = f.phosT>0 ? 'LOCKED' : (f.tempDir||-1) > 0 ? 'RISING >' : '< FALLING';
-  const st = f.phosT>0 ? 'PHOSPHOR '+f.phosT.toFixed(1)+'s  +10% DMG +30% SPD' : f.overheat ? 'OVERHEATING: BURNING' : (f.burnT>0 && t > 0) ? 'COOLING: BURN '+f.burnT.toFixed(1)+'s' : f.frost ? 'FROSTBITE: SLOWED 20%' : Math.abs(t)<=PHOS_BAND ? 'PHOSPHOR IN '+Math.max(0, PHOS_NEED-(f.bandT||0)).toFixed(1)+'s' : '';
-  ctx.fillStyle = (f.tempDir||-1) > 0 && !(f.phosT>0) ? '#ffb39a' : !(f.phosT>0) ? '#a9d8ff' : '#ffe9a0';
-  ctx.fillText(f.phosT>0 ? st : Math.round(t)+'C '+arrow+(st ? '   '+st : ''), x+w/2, ly);
-  const nxt = f.aaNext==='ice' ? 'ice' : 'fire';    // next auto: fire or ice
-  ctx.fillStyle = '#0b1530'; ctx.beginPath(); ctx.arc(x-14, y+4, 9, 0, 7); ctx.fill();   // next auto: just the dot
-  ctx.fillStyle = nxt==='fire' ? '#ff7a2a' : '#9fe8ff'; ctx.beginPath(); ctx.arc(x-14, y+4, 6, 0, 7); ctx.fill();
-  if (f.phosT>0) drawPhosphorX(x, y, w, h, f.phosT);   // Phosphor: the whole bar burns with a wide X
-  if (!(f.phosT>0) && (f.bandT||0)>0){ ctx.fillStyle = '#7dffa8'; ctx.fillRect(px(-PHOS_BAND), y+h+9, (px(PHOS_BAND)-px(-PHOS_BAND))*Math.min(1,(f.bandT||0)/PHOS_NEED), 3); }   // Phosphor progress
 }
 function drawGearBadge(f, x, y){                   // Midoriya: gear level + Air Force progress, separate from the ult
   const w = 64, h = 48, g = f.gear||1, need = GEAR_NEED[g] || 0;
@@ -8988,7 +8958,7 @@ const COMBOS = {                                   // suggested combos shown in 
   gojo:   ['Q Blue > W Red (Red lands on the slow)', 'Q Blue > auto them back in > W Red > R Purple', 'R Domain (2s stun) > Q Blue > W Red'],
   sukuna: ['Q1 (vulnerable) > Q2 > Q3 (stun) > W dash > Cleave auto', 'E Flames > Space in behind the orbs > W dash > Cleave auto', 'R Shrine > Q1 Q2 Q3 + E inside the walls > W / autos'],
   bakugo: ['E > auto > W > E > auto > Q > E > auto > W (dive)', 'W chip at range > dive when they are slowed', 'R tornado to tank Domain/Purple > click to launch'],
-  todoroki: ['Fire bolt > E Fire Vortex (cocoon) > W Hell Spider (+15% fire)', 'Q Ice Wall (stun) > W Hell Spider > bolts', 'Alternate fire / ice: hold -20..20C for 5s = Phosphor', 'Q Ice Wall (stun) > R ice field, hold > R ignite'],
+  todoroki: ['Fire bolt > E Fire Vortex (cocoon) > W Hell Spider (+15% fire)', 'Q Ice Wall (stun) > W Hell Spider > bolts', '3 ice + 3 fire, any order = Phosphor. A 4th of one before that resets it', 'Q Ice Wall (stun) > R ice field, hold > R ignite'],
   zenitsu: ['Q Thunderclap: hold to charge, release to dash through', 'E Sixfold (3 charges) > W Godspeed (2 charges) > E part 2 (free)', 'E (middle = stun) > R Thunder God through them > E part 2 (stun again)'],
   tanjiro: ['Q Waterwheel (knock-up) > E Constant Flux lock-on', 'W Whirlpool into them (knock-up) > E lock-on > autos', 'R Hinokami > Q > E lock-on > auto (knock-up) > E lock-on'],
   midoriya: ['Q Whip (silence) > Q again to zip in > auto auto (knockback)', 'W Smoke > walk in unseen > Q Whip > auto auto', 'Land 3 Air Force (E) > press R in the flash: Gear 2', 'Full ult: R One For All > homing volleys + speed, chase with autos']
@@ -9020,7 +8990,7 @@ const DEMOS = {
   todoroki: [
     [dP(75), dA, dW(0.3), dC('e'), dW(0.3), dC('w'), dW(1.2)],
     [dP(200), dC('q'), dW(0.5), dC('w'), dW(0.6), dA, dA, dW(0.8)],
-    [dP(220), {do:'autos', t:8, max:9}, dW(0.5)],
+    [dP(120), dC('q'), dW(0.6), dC('w'), dW(0.6), {do:'approach', d:115}, dA, {do:'approach', d:115}, dA, {do:'approach', d:115}, dA, {do:'approach', d:115}, dA, dW(1.5)],
     [dP(170), dC('q'), dW(0.5), dC('r'), dW(2.7), dC('r'), dW(1.2)]
   ],
   tanjiro: [
@@ -9040,7 +9010,7 @@ function startDemo(i){
   bullets.length = zones.length = beams.length = arcs.length = timers.length = 0;
   OBST = OBST.filter(o => !o.ice);                   // clear leftover ice walls
   Object.assign(player, {cd:{q:0,w:0,e:0}, ch:{}, ult:100, last:null, qst:0, qwin:0, atkCd:0, dashCd:0, aaChain:0,
-    tether:null, gearWin:0, afHits:0, gear:1, ofaT:0, temp:0, tempDir:-1, bandT:0, phosT:0, aaNext:null, lastElem:null, chan:null, hino:false, hinoWin:0, wpT:0, wpN:0, lunge:null, threadN:0, threadT:0, threadReady:false, kuCd:0, zBig:false, zHold:0, zK:null, zSlowT:0, asleep:false, e2:0, zChain:0, howT:-1, tdT:-1, fly:null, blueOrb:null, stun:0, silT:0, kx:0, ky:0});
+    tether:null, gearWin:0, afHits:0, gear:1, ofaT:0, tseq:'', phosT:0, aaNext:null, lastElem:null, chan:null, hino:false, hinoWin:0, wpT:0, wpN:0, lunge:null, threadN:0, threadT:0, threadReady:false, kuCd:0, zBig:false, zHold:0, zK:null, zSlowT:0, asleep:false, e2:0, zChain:0, howT:-1, tdT:-1, fly:null, blueOrb:null, stun:0, silT:0, kx:0, ky:0});
   Object.assign(enemy, {x:W/2+160, y:H/2, hp:enemy.max, stun:0, slowT:0, vulnT:0, tetherT:0, kx:0, ky:0, cocoon:null, burnT:0, iceT:0, knockT:0, inv:0});
   demo = {steps, i:0, t:0, label: (COMBOS[player.id]||[])[i]};
 }
@@ -9940,8 +9910,8 @@ const INFO = {
     r: ["With a full ultimate, unleash One For All. Your strikes become homing volleys of air, faster and far deadlier.", "The power of every past holder, unleashed at full strength."]
   },
   todoroki: {
-    p: ["PHOSPHOR", "Fire heats you up and ice cools you down. Hold a balanced temperature to enter Phosphor and gain bonus damage and speed. Run too cold and you slow down, too hot and you burn.", "Shoto Todoroki, who wields his mother's ice and his father's fire."],
-    q: ["Channel a line of ice that stuns, slows and leaves a wall behind. Cools you down.", "A wall of ice that rises to meet the sky."],
+    p: ["PHOSPHOR", "Every attack feeds the ice or the fire. Call on both in equal measure to awaken Phosphor and gain bonus damage and speed. Lean too far into either one and the balance shatters.", "Shoto Todoroki, who wields his mother's ice and his father's fire."],
+    q: ["Channel a line of ice that stuns, slows and leaves a wall behind.", "A wall of ice that rises to meet the sky."],
     w: ["Send jagged tendrils of flame snaking toward the enemy. Enemies caught in more than two tendrils are stunned where they stand.", "A web of flame spreading in every direction."],
     e: ["Hurl a vortex of your last element that traps the target in a stunning cocoon. The next hit breaks it, and hits harder if it matches the element.", "Fire or ice closing around the prey like a cage."],
     r: ["Plant yourself at the heart of a frozen field, hard as the ice around you, while enemies inside are slowed to a crawl and steadily freeze. Press again to ignite it all. The longer the cold builds, the more devastating the blast.", "His mother's ice, then his father's fire, all in one breath."]
